@@ -1,6 +1,7 @@
 #!/bin/bash
 # Sign and notarize the universal app staged by make-app.sh.
 set -euo pipefail
+trap 'printf "Release command failed at line %s (exit %s).\n" "$LINENO" "$?" >&2' ERR
 cd "$(dirname "$0")/.."
 
 : "${MACOS_CERTIFICATE_P12_BASE64:?Missing Developer ID certificate}"
@@ -37,9 +38,13 @@ umask 077
 work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cybnfc-release.XXXXXX")"
 keychain="$work/release.keychain-db"
 mountpoint="$work/mounted"
+prior_keychains="$work/prior-keychains.txt"
 cleanup() {
     if mount | grep -Fq " on $mountpoint "; then hdiutil detach "$mountpoint" -quiet || true; fi
-    security delete-keychain "$keychain" >/dev/null 2>&1 || true
+    /usr/bin/security delete-keychain "$keychain" >/dev/null 2>&1 || true
+    if [[ -f "$prior_keychains" ]]; then
+        /usr/bin/xargs /usr/bin/security list-keychains -d user -s < "$prior_keychains" || true
+    fi
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -52,21 +57,29 @@ printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | /usr/bin/base64 -D > "$cert"
 printf '%s\n' "$ASC_KEY_P8" > "$authkey"
 unset MACOS_CERTIFICATE_P12_BASE64 ASC_KEY_P8
 keychain_password="$(openssl rand -hex 32)"
-security create-keychain -p "$keychain_password" "$keychain"
-security set-keychain-settings -lut 3600 "$keychain"
-security unlock-keychain -p "$keychain_password" "$keychain"
-security import "$cert" -k "$keychain" -t agg -f pkcs12 -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+echo "Create and unlock the temporary signing keychain"
+/usr/bin/security list-keychains -d user > "$work/keychain-list"
+mv "$work/keychain-list" "$prior_keychains"
+/usr/bin/security create-keychain -p "$keychain_password" "$keychain"
+/usr/bin/xargs /usr/bin/security list-keychains -d user -s "$keychain" < "$prior_keychains"
+/usr/bin/security set-keychain-settings -lut 3600 "$keychain"
+/usr/bin/security unlock-keychain -p "$keychain_password" "$keychain"
+echo "Import the Developer ID certificate and private key"
+/usr/bin/security import "$cert" -k "$keychain" -t agg -f pkcs12 -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+echo "Grant codesign access to the imported signing key"
+/usr/bin/security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
 rm -f "$cert"
 unset MACOS_CERTIFICATE_PASSWORD keychain_password
 
-identity="$(security find-identity -v -p codesigning "$keychain" |
+echo "Resolve the signing identity for the registered Apple team"
+identity="$(/usr/bin/security find-identity -v -p codesigning "$keychain" |
     awk -v team="$APPLE_TEAM_ID" 'index($0,"Developer ID Application: ") && index($0,"(" team ")\042") {print $2}')"
 if [[ ! "$identity" =~ ^[[:xdigit:]]{40}$ ]]; then
     echo "Expected one valid Developer ID Application identity for the configured team." >&2
     exit 1
 fi
 umask 022
+echo "Sign and verify the universal application"
 codesign --force --keychain "$keychain" --sign "$identity" --options runtime --timestamp "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
