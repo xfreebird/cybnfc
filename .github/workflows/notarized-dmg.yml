@@ -13,6 +13,10 @@ jobs:
     name: Build, sign and notarize
     runs-on: macos-15
     timeout-minutes: 80
+    outputs:
+      artifact_name: ${{ steps.package.outputs.artifact_name }}
+      release_tag: ${{ steps.package.outputs.release_tag }}
+      source_sha: ${{ steps.package.outputs.source_sha }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,3 +48,52 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  publish:
+    name: Publish GitHub Release
+    needs: dmg
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-${{ needs.dmg.outputs.release_tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Download verified DMG from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.dmg.outputs.artifact_name }}
+          path: dist
+
+      - name: Publish installer for the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.dmg.outputs.release_tag }}
+          SOURCE_SHA: ${{ needs.dmg.outputs.source_sha }}
+          ASSET: ${{ needs.dmg.outputs.artifact_name }}.dmg
+        run: |
+          set -euo pipefail
+          dmg="dist/$ASSET"
+          test -s "$dmg"
+          ref="refs/tags/$TAG"
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG")
+          if ! jq -e --arg ref "$ref" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="$ref" -f sha="$SOURCE_SHA" --silent
+          fi
+          if [[ "$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)" != "$SOURCE_SHA" ]]; then
+            echo "::error::$TAG already points to a different commit. Choose a new version."
+            exit 1
+          fi
+
+          if release=$(gh release view "$TAG" --json isDraft,assets); then
+            if ! jq -e --arg name "$ASSET" 'any(.assets[]; .name == $name and .state == "uploaded")' <<< "$release" >/dev/null; then
+              gh release upload "$TAG" "$dmg"
+            fi
+            if [[ "$(jq -r .isDraft <<< "$release")" == true ]]; then
+              gh release edit "$TAG" --draft=false
+            fi
+          else
+            gh release create "$TAG" "$dmg" --verify-tag --title "CybNFC $TAG" \
+              --notes "Download the Apple-notarized DMG below for macOS 14 or later. It runs on Apple silicon and Intel Macs."
+          fi

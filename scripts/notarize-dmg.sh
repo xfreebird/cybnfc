@@ -117,6 +117,7 @@ spctl --assess --type execute --verbose=4 "$mountpoint/CybNFC.app"
 hdiutil detach "$mountpoint" -quiet
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-    printf 'artifact_name=%s\ndmg_path=%s\n' "$artifact" "$dmg" >> "$GITHUB_OUTPUT"
+    printf 'artifact_name=%s\ndmg_path=%s\nrelease_tag=v%s\n' "$artifact" "$dmg" "$version" >> "$GITHUB_OUTPUT"
+    printf 'source_sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 fi
 echo "Verified $dmg"
