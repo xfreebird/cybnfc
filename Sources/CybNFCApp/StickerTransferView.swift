@@ -59,11 +59,11 @@ struct StickerTransferView: View {
                         } else {
                             instruction("Keep the destination on the reader until the app reads back and verifies its content.")
                             HStack {
-                                Button(destination.message == nil ? "Clone and verify" : "Replace content…") {
-                                    if destination.message == nil {
-                                        model.writeStickerDestination()
-                                    } else {
+                                Button(destination.requiresReplacement ? "Replace content…" : "Clone and verify") {
+                                    if destination.requiresReplacement {
                                         replacement = Replacement(source: source, destination: destination)
+                                    } else {
+                                        model.writeStickerDestination()
                                     }
                                 }
                                 .buttonStyle(.borderedProminent)

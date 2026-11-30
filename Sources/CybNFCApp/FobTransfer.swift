@@ -3,7 +3,7 @@ import CybNFCKit
 
 protocol FobReader: Sendable {
     func scanDoorFob() throws -> DoorFob?
-    func writeDoorFob(_ fob: DoorFob) throws
+    func writeDoorFob(_ fob: DoorFob, validateDestination: (DoorFob?) throws -> Void) throws
 }
 
 extension CybDevice: FobReader {}
@@ -11,7 +11,9 @@ extension CybDevice: FobReader {}
 struct FobTransfer {
     var source: DoorFob?
     var destination: DoorFob?
-    var destinationChecked = false
+    // Two successive destination checks can both see no responding fob.
+    var destinationCheckID: UUID?
+    var destinationChecked: Bool { destinationCheckID != nil }
     var verified = false
     var activity: String?
     var error: String?
@@ -48,21 +50,25 @@ extension AppModel {
                 self.fobTransfer = FobTransfer(source: source,
                                                error: "The source fob is still on the reader. Swap it for the writable blank and check again.")
             } else {
-                self.fobTransfer = FobTransfer(source: source, destination: present, destinationChecked: true)
+                self.fobTransfer = FobTransfer(source: source, destination: present, destinationCheckID: UUID())
             }
         } onFailure: { error in
             self.finishFobFailure(error)
         }
     }
 
-    func writeFobDestination() {
-        guard connected, !busy, !fobTransfer.verified, fobTransfer.destinationChecked,
-              let source = fobTransfer.source else { return }
+    func writeFobDestination(reviewed: FobTransfer) {
+        guard connected, !busy, !fobTransfer.verified, let checkID = reviewed.destinationCheckID,
+              fobTransfer.destinationCheckID == checkID, let source = reviewed.source,
+              fobTransfer.source == source, fobTransfer.destination == reviewed.destination else { return }
         fobTransfer.activity = "Writing and reading back the blank…"
         fobTransfer.error = nil
         run("Write and verify fob") {
-            // The transport re-scans before writing and refuses while the source is present.
-            try self.fobReader.writeDoorFob(source)
+            try self.fobReader.writeDoorFob(source) { present in
+                guard present == reviewed.destination else {
+                    throw FobTransferError("The destination changed after you checked it. Check it again before writing.")
+                }
+            }
             guard let readBack = try self.fobReader.scanDoorFob() else {
                 throw FobTransferError("The write was sent, but the blank did not respond. Keep it on the reader and check the destination again.")
             }
@@ -72,8 +78,8 @@ extension AppModel {
             return readBack
         } then: { readBack in
             self.fobTransfer = FobTransfer(source: source, destination: readBack,
-                                           destinationChecked: true, verified: true)
-            self.append(.info, "Verified the cloned fob ID \(readBack.idHex) on the blank.")
+                                           destinationCheckID: checkID, verified: true)
+            self.append(.info, "The ID read back matched the source fob.")
         } onFailure: { error in
             self.finishFobFailure(error)
         }

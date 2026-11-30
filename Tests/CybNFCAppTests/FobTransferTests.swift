@@ -18,9 +18,10 @@ private final class FixtureFobReader: FobReader, @unchecked Sendable {
 
     func scanDoorFob() throws -> DoorFob? { lock.withLock { present } }
 
-    func writeDoorFob(_ fob: DoorFob) throws {
+    func writeDoorFob(_ fob: DoorFob, validateDestination: (DoorFob?) throws -> Void) throws {
         try lock.withLock {
             if let present, present == fob { throw DoorFobError.sourceStillPresent }
+            try validateDestination(present)
             writes += 1
             if !discardWrites { present = fob }
         }
@@ -67,33 +68,50 @@ final class FobTransferTests: XCTestCase {
     @MainActor
     func testWritesSourceToCheckedBlankAndVerifiesByReadingIt() async throws {
         let reader = FixtureFobReader()
-        let source = try fob(customer: 3, number: 0xE821D4C6)
+        let source = try fob(customer: 0xAB, number: 0x89ABCDEF)
         let blank = try fob(customer: 0, number: 0x12345678)
         let model = await prepareBlank(using: reader, source: source, blank: blank)
         XCTAssertEqual(model.fobTransfer.destination, blank)
-        await perform(model.writeFobDestination, on: model)
+        await perform({ model.writeFobDestination(reviewed: model.fobTransfer) }, on: model)
         XCTAssertEqual(reader.writeCount, 1)
         XCTAssertTrue(model.fobTransfer.verified)
         XCTAssertNil(model.fobTransfer.error)
         XCTAssertEqual(model.fobTransfer.destination, source)
+        XCTAssertFalse(model.log.contains { $0.text.contains(source.idHex) || $0.text.contains(blank.idHex) })
     }
 
     @MainActor
     func testSilentBlankCanBeCheckedAndCloned() async throws {
         let reader = FixtureFobReader()
-        let source = try fob(customer: 3, number: 0xE821D4C6)
+        let source = try fob(customer: 0xAB, number: 0x89ABCDEF)
         let model = await prepareBlank(using: reader, source: source, blank: nil)
         XCTAssertNil(model.fobTransfer.destination)
-        await perform(model.writeFobDestination, on: model)
+        await perform({ model.writeFobDestination(reviewed: model.fobTransfer) }, on: model)
         XCTAssertEqual(reader.writeCount, 1)
         XCTAssertTrue(model.fobTransfer.verified)
         XCTAssertEqual(model.fobTransfer.destination, source)
     }
 
     @MainActor
+    func testConfirmingAnEarlierSilentDestinationCheckDoesNotWrite() async throws {
+        let reader = FixtureFobReader()
+        let source = try fob(customer: 0, number: 123)
+        let model = await prepareBlank(using: reader, source: source, blank: nil)
+        let reviewed = model.fobTransfer
+
+        await perform(model.checkFobDestination, on: model)
+        XCTAssertTrue(model.fobTransfer.destinationChecked)
+        XCTAssertNil(model.fobTransfer.destination)
+        model.writeFobDestination(reviewed: reviewed)
+        XCTAssertFalse(model.busy)
+        XCTAssertFalse(model.fobTransfer.verified)
+        XCTAssertEqual(reader.writeCount, 0)
+    }
+
+    @MainActor
     func testSourceStillOnReaderIsRejectedAtCheckAndNeverWrites() async throws {
         let reader = FixtureFobReader()
-        let source = try fob(customer: 3, number: 0xE821D4C6)
+        let source = try fob(customer: 0xAB, number: 0x89ABCDEF)
         let model = AppModel(fobReader: reader)
         model.connected = true
         reader.present(source)
@@ -102,7 +120,7 @@ final class FobTransferTests: XCTestCase {
         XCTAssertFalse(model.fobTransfer.destinationChecked)
         XCTAssertNotNil(model.fobTransfer.error)
         XCTAssertEqual(reader.writeCount, 0)
-        model.writeFobDestination()
+        model.writeFobDestination(reviewed: model.fobTransfer)
         XCTAssertEqual(reader.writeCount, 0)
         XCTAssertFalse(model.fobTransfer.verified)
     }
@@ -110,11 +128,11 @@ final class FobTransferTests: XCTestCase {
     @MainActor
     func testSourceReturnedAfterReviewIsRefusedByTheTransport() async throws {
         let reader = FixtureFobReader()
-        let source = try fob(customer: 3, number: 0xE821D4C6)
+        let source = try fob(customer: 0xAB, number: 0x89ABCDEF)
         let blank = try fob(customer: 0, number: 0x12345678)
         let model = await prepareBlank(using: reader, source: source, blank: blank)
         reader.present(source)
-        await perform(model.writeFobDestination, on: model)
+        await perform({ model.writeFobDestination(reviewed: model.fobTransfer) }, on: model)
         XCTAssertEqual(reader.writeCount, 0)
         XCTAssertFalse(model.fobTransfer.verified)
         XCTAssertNotNil(model.fobTransfer.error)
@@ -122,12 +140,35 @@ final class FobTransferTests: XCTestCase {
     }
 
     @MainActor
+    func testChangedDestinationRequiresFreshReviewBeforeAnyWrite() async throws {
+        let source = try fob(customer: 1, number: 100)
+        let first = try fob(customer: 2, number: 200)
+        let second = try fob(customer: 3, number: 300)
+        let swaps: [(reviewed: DoorFob?, present: DoorFob?)] = [(first, second), (first, nil), (nil, second)]
+        for swap in swaps {
+            let reader = FixtureFobReader()
+            let model = await prepareBlank(using: reader, source: source, blank: swap.reviewed)
+            let reviewed = model.fobTransfer
+            reader.present(swap.present)
+
+            await perform({ model.writeFobDestination(reviewed: reviewed) }, on: model)
+
+            XCTAssertEqual(reader.writeCount, 0)
+            XCTAssertEqual(try reader.scanDoorFob(), swap.present)
+            XCTAssertFalse(model.fobTransfer.destinationChecked)
+            XCTAssertFalse(model.fobTransfer.verified)
+            XCTAssertEqual(model.fobTransfer.source, source)
+            XCTAssertNotNil(model.fobTransfer.error)
+        }
+    }
+
+    @MainActor
     func testAcknowledgedWriteWithMismatchedReadBackCannotSucceed() async throws {
         let reader = FixtureFobReader(discardWrites: true)
-        let source = try fob(customer: 3, number: 0xE821D4C6)
+        let source = try fob(customer: 0xAB, number: 0x89ABCDEF)
         let blank = try fob(customer: 0, number: 0x12345678)
         let model = await prepareBlank(using: reader, source: source, blank: blank)
-        await perform(model.writeFobDestination, on: model)
+        await perform({ model.writeFobDestination(reviewed: model.fobTransfer) }, on: model)
         XCTAssertEqual(reader.writeCount, 1)
         XCTAssertFalse(model.fobTransfer.verified)
         XCTAssertNotNil(model.fobTransfer.error)
@@ -137,13 +178,13 @@ final class FobTransferTests: XCTestCase {
     @MainActor
     func testWriteRequiresACheckedDestination() async throws {
         let reader = FixtureFobReader()
-        let source = try fob(customer: 3, number: 0xE821D4C6)
+        let source = try fob(customer: 0xAB, number: 0x89ABCDEF)
         let model = AppModel(fobReader: reader)
         model.connected = true
         reader.present(source)
         await perform(model.readFobSource, on: model)
         reader.present(nil)
-        model.writeFobDestination()
+        model.writeFobDestination(reviewed: model.fobTransfer)
         XCTAssertEqual(reader.writeCount, 0)
         XCTAssertFalse(model.fobTransfer.verified)
     }
@@ -151,10 +192,10 @@ final class FobTransferTests: XCTestCase {
     @MainActor
     func testCloneAnotherBlankKeepsSourceAndRequiresFreshCheck() async throws {
         let reader = FixtureFobReader()
-        let source = try fob(customer: 3, number: 0xE821D4C6)
+        let source = try fob(customer: 0xAB, number: 0x89ABCDEF)
         let blank = try fob(customer: 0, number: 0x12345678)
         let model = await prepareBlank(using: reader, source: source, blank: blank)
-        await perform(model.writeFobDestination, on: model)
+        await perform({ model.writeFobDestination(reviewed: model.fobTransfer) }, on: model)
         XCTAssertTrue(model.fobTransfer.verified)
 
         model.useAnotherFobDestination()
@@ -168,7 +209,7 @@ final class FobTransferTests: XCTestCase {
         reader.present(nextBlank)
         await perform(model.checkFobDestination, on: model)
         XCTAssertEqual(model.fobTransfer.destination, nextBlank)
-        await perform(model.writeFobDestination, on: model)
+        await perform({ model.writeFobDestination(reviewed: model.fobTransfer) }, on: model)
         XCTAssertEqual(reader.writeCount, 2)
         XCTAssertTrue(model.fobTransfer.verified)
     }
@@ -176,7 +217,7 @@ final class FobTransferTests: XCTestCase {
     @MainActor
     func testResetClearsTheTransfer() async throws {
         let reader = FixtureFobReader()
-        let source = try fob(customer: 3, number: 0xE821D4C6)
+        let source = try fob(customer: 0xAB, number: 0x89ABCDEF)
         let model = await prepareBlank(using: reader, source: source, blank: nil)
         model.resetFobTransfer()
         XCTAssertNil(model.fobTransfer.source)
@@ -191,7 +232,7 @@ final class FobTransferTests: XCTestCase {
         model.connected = false
         model.readFobSource()
         model.checkFobDestination()
-        model.writeFobDestination()
+        model.writeFobDestination(reviewed: model.fobTransfer)
         XCTAssertFalse(model.busy)
         XCTAssertEqual(reader.writeCount, 0)
         XCTAssertNil(model.fobTransfer.source)

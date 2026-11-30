@@ -38,12 +38,16 @@ extension CybDevice {
     /// Program a captured fob onto a writable 125 kHz blank (T5577/EM4305).
     /// The write payload echoes the captured 24-byte scan record — a derived layout that
     /// stays **unverified until a physical blank is tested**. The firmware is given no
-    /// target identity, so the source must be off the antenna before writing; read-back
-    /// verification afterwards is what proves the clone.
+    /// target identity. Read-back can only confirm the ID observed after writing.
     public func writeDoorFob(_ fob: DoorFob) throws {
-        if let present = try scanDoorFob(), present == fob {
-            throw DoorFobError.sourceStillPresent
-        }
+        try writeDoorFob(fob, validateDestination: { _ in })
+    }
+
+    /// Validate the final scan against the caller's destination review. Throwing cancels the write.
+    public func writeDoorFob(_ fob: DoorFob, validateDestination: (DoorFob?) throws -> Void) throws {
+        let present = try scanDoorFob()
+        guard present != fob else { throw DoorFobError.sourceStillPresent }
+        try validateDestination(present)
         var payload = fob.record.prefix(24)
         if payload.count < 24 { payload.append(contentsOf: repeatElement(0, count: 24 - payload.count)) }
         _ = try request(Cmd.lfWriteID.rawValue, Data(payload), timeout: 20)

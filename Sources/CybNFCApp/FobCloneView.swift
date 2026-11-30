@@ -3,7 +3,7 @@ import CybNFCKit
 
 struct FobCloneView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var confirmingWrite = false
+    @State private var writeConfirmation: FobTransfer?
 
     private var transfer: FobTransfer { model.fobTransfer }
     private var readerUnavailable: Bool { !model.connected || model.busy }
@@ -21,13 +21,13 @@ struct FobCloneView: View {
                 }
             }
 
-            WorkspaceStep(number: 2, title: "Check the writable blank", status: destinationStatus) {
+            WorkspaceStep(number: 2, title: "Check the destination", status: destinationStatus) {
                 if transfer.destinationChecked {
                     VStack(alignment: .leading, spacing: 10) {
                         if let destination = transfer.destination {
-                            preview(destination, title: transfer.verified ? "ID read back" : "Currently on the blank")
+                            preview(destination, title: transfer.verified ? "ID read back" : "Destination at last check")
                         } else {
-                            instruction("No fob responded. An unprogrammed EM4305 blank can stay silent until it is written.")
+                            instruction(destinationSummary(nil))
                         }
                         if !transfer.verified {
                             HStack {
@@ -47,10 +47,10 @@ struct FobCloneView: View {
                 }
             }
 
-            WorkspaceStep(number: 3, title: "Write and verify the clone", status: writeStatus) {
+            WorkspaceStep(number: 3, title: "Write and verify the fob ID", status: writeStatus) {
                 if transfer.verified {
                     VStack(alignment: .leading, spacing: 10) {
-                        Label("Clone verified", systemImage: "checkmark.seal.fill")
+                        Label("Fob ID matched", systemImage: "checkmark.seal.fill")
                             .font(.body.weight(.medium))
                             .foregroundStyle(WorkspaceStyle.success)
                         HStack {
@@ -68,7 +68,7 @@ struct FobCloneView: View {
                         } else {
                             instruction("Keep the blank on the reader until the app reads back and verifies its ID.")
                             HStack {
-                                Button("Clone and verify") { confirmingWrite = true }
+                                Button("Clone and verify") { writeConfirmation = transfer }
                                     .buttonStyle(.borderedProminent)
                                     .tint(WorkspaceStyle.actionFill)
                                 Button("Change destination", action: model.useAnotherFobDestination)
@@ -90,24 +90,27 @@ struct FobCloneView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .alert("Write the source ID to this blank?", isPresented: $confirmingWrite) {
+        .onChange(of: transfer.verified ? nil : transfer.destinationCheckID) { _, _ in writeConfirmation = nil }
+        .alert("Write the source ID to this blank?", isPresented: Binding(
+            get: { writeConfirmation != nil },
+            set: { if !$0 { writeConfirmation = nil } }
+        ), presenting: writeConfirmation) { reviewed in
             Button("Cancel", role: .cancel) {}
             Button("Clone and verify", role: .destructive) {
-                guard !readerUnavailable else { return }
-                model.writeFobDestination()
+                model.writeFobDestination(reviewed: reviewed)
             }
-        } message: {
-            if let source = transfer.source {
-                Text(verbatim: "Source \(source.kind.label) ID \(source.idHex)\n\n\(destinationSummary)\n\nThe write overwrites whatever is on the blank. Only a writable T5577 or EM4305 blank can be programmed.")
+        } message: { reviewed in
+            if let source = reviewed.source {
+                Text(verbatim: "Source \(source.kind.label) ID \(source.idHex)\n\n\(destinationSummary(reviewed.destination))\n\nThe write overwrites whatever is on the blank. Only a writable T5577 or EM4305 blank can be programmed.")
             }
         }
     }
 
-    private var destinationSummary: String {
-        if let destination = transfer.destination {
-            return "Currently on the blank: \(destination.kind.label) ID \(destination.idHex)"
+    private func destinationSummary(_ destination: DoorFob?) -> String {
+        if let destination {
+            return "Last destination scan found \(destination.kind.label) ID \(destination.idHex)."
         }
-        return "Currently on the blank: no response (silent blank)"
+        return "No fob responded. The reader could not confirm a destination is present."
     }
 
     private var destinationStatus: WorkspaceStepStatus {

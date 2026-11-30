@@ -21,13 +21,19 @@ The native macOS app is shown with simulated stickers. The detector identifies a
 | --- | --- |
 | [![Verified copy of the text “Conference room” on a second sticker](docs/screenshots/clone-sticker.png)](docs/screenshots/clone-sticker.png) | [![Sticker editor showing the draft “Workshop schedule” and the destination’s current text](docs/screenshots/write-sticker.png)](docs/screenshots/write-sticker.png) |
 
+These native app views use simulated reader state and synthetic tag data.
+
+| Fob read-back matched the source ID | Sticker with residual data awaiting replacement approval |
+| --- | --- |
+| <a href="docs/reports/tag-workspace/fob-id-matched.png"><img src="docs/reports/tag-workspace/fob-id-matched.png" width="460" alt="Door fob view showing Fob ID matched"></a> | <a href="docs/reports/tag-workspace/sticker-replacement.png"><img src="docs/reports/tag-workspace/sticker-replacement.png" width="460" alt="Sticker clone view showing residual data on the destination"></a> |
+
 ## What it does
 
 The app opens **Tag detection** and connects to the USB reader. Switch between workflows in the sidebar. Scan results stay available while you move between them.
 
 - **Tag detection** checks 125 kHz and 13.56 MHz NFC-A independently. Place one tag on the reader and choose **Detect tag**. To check which frequencies two tags share, choose **Compare another tag** and scan the second tag.
-- **Clone door fob** copies a 125 kHz EM4100 or HID Prox fob onto a writable T5577/EM4305 blank. Choose **Read source fob**, swap in the blank and choose **Check destination**, then confirm **Clone and verify**. The app refuses to write while the source is still on the reader and only reports **Clone verified** after reading the ID back from the blank. The write payload is a derived layout and stays unverified until a physical blank is tested. For door systems that enroll fobs by ID instead (e.g. ELECTRA intercoms), register the fob with the building administrator or installer. [ELECTRA tag specifications](https://www.electra.ro/en/produse/video-and-audio-door-phones/pass-digital-system/tag-elt-000-2)
-- **Clone NFC sticker** copies text and link records between NTAG213, NTAG215 and NTAG216 stickers. Choose **Read source sticker**, swap in the destination and choose **Check destination**. Review its content and choose **Clone and verify** or **Replace content…**. Keep the sticker in place until **Clone verified** appears. From **Write a sticker**, choosing **Clone this sticker** uses the content you just inspected as the source.
+- **Clone door fob** supports 125 kHz EM4100 or HID Prox sources and writable T5577/EM4305 blanks. Confirmation applies to the last destination check. The app scans again before writing and stops if it sees the source ID or a different response. Two silent blanks are indistinguishable to the reader. **Fob ID matched** means the reader saw the source ID after the write. The default activity log omits that ID. The write path still awaits verification on a physical blank. For systems that enroll fobs by ID, such as ELECTRA intercoms, register the fob with the building administrator or installer. [ELECTRA tag specifications](https://www.electra.ro/en/produse/video-and-audio-door-phones/pass-digital-system/tag-elt-000-2)
+- **Clone NFC sticker** copies text and link records between NTAG213, NTAG215 and NTAG216 stickers, including records that exactly fill the available message space. Choose **Read source sticker**, swap in the destination and choose **Check destination**. If an interrupted write left data behind an empty message, **Replace content…** asks before erasing those bytes. The app checks the cleanup and the copied message on read-back before showing **Clone verified**. From **Write a sticker**, **Clone this sticker** uses the content you just inspected as the source.
 
 | Area | Features |
 |------|----------|
@@ -104,14 +110,13 @@ Tests/               frame + NDEF round-trip tests
 - **Verified live (door fob read path):** the streaming 125 kHz scan (cmd 0x72, payload `[mode, 1]`) was
   captured to completion (`run_done`) on the H00S02 with a physical EM4100 fob: mode 0 detects it,
   mode 1 (HID) does not. The final 24-byte record carries the ID in two little-endian 32-bit fields at
-  offsets 8 and 12 (customer 3, card number 0xE821D4C6 on the test fob); `cybnfc-cli fob` reproduces the
+  offsets 8 and 12. The test fixtures use a synthetic ID. `cybnfc-cli fob` reproduces the
   capture stably across runs. The single-shot payload `[mode, 0]` returns the same ID fields, and cmd 0x71
   returns a static reader capability table (T55x7 / F8xxx / EM4x05 / T5555, 125–500 kHz) — it does not
   identify the blank on the antenna. The decimal ID decoding is inferred from one live capture (no printed
   ID on the test fob); cloning echoes the raw record, so it does not depend on the display decoding.
-- **Not yet verified live (door fob write path):** cmd 0x73 with the echoed 24-byte record is a derived
-  layout. The guided flow is covered by software fixtures (destination check, source-still-present refusal,
-  read-back verification); a physical T5577/EM4305 blank is needed to prove the write.
+- **Door fob write status.** The write layout is inferred. Software fixtures exercise changed destinations,
+  stale confirmations, source detection and ID read-back. Hardware validation requires a physical writable blank.
 - **Covered by software fixtures:** public ISO 14443-A ID parsing, NTAG sticker transfers, standard and
   compact reader response parsing, and 125 kHz door-fob transfers. A physical source-to-destination transfer
   still needs a pair of stickers or a writable fob blank.

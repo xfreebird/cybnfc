@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Public NDEF content from a page-zero NTAG21x memory image.
@@ -10,10 +11,13 @@ public struct Type2Sticker: Equatable, Sendable {
     public let hasCopyableContent: Bool
     public let writeRestriction: String?
     public var canWrite: Bool { writeRestriction == nil }
+    public var requiresReplacement: Bool { message != nil || emptyDataFingerprint != nil }
 
     private let ndefOffset: Int       // Relative to page 4, in bytes.
     var ndefTypeOffsetInFirstPage: Int { ndefOffset % 4 }
     private let leadingPageBytes: Data
+    private let trailingDataEnd: Int? // End of nonzero data after the terminator, relative to page 4.
+    private let emptyDataFingerprint: Data? // Bind a reviewed cleanup to the bytes without retaining them.
 
     private enum StickerError: LocalizedError {
         case unsupported, truncated, privateData, layout, capacity, restricted(String)
@@ -54,13 +58,19 @@ public struct Type2Sticker: Equatable, Sendable {
         guard bytes.count >= 16 + capacity else { throw StickerError.truncated }
         let writeRestriction = try restriction(bytes, lockPage: lockPage, endPage: (16 + capacity) / 4)
         let area = Array(bytes[16..<(16 + capacity)])
-        let (message, offset) = try readTLV(area, hasFactoryLockTLV: lockPage == 0x28)
+        let (message, offset, end) = try readTLV(area, hasFactoryLockTLV: lockPage == 0x28)
         let content = try message.map { try NDEF.stickerContent($0) }
+        let trailingDataEnd = area[end...].lastIndex(where: { $0 != 0 }).map { $0 + 1 }
+        let needsCleanup = message == nil && trailingDataEnd != nil
         return Type2Sticker(
             uid: Data(bytes[0..<3] + bytes[4..<8]), model: model, capacity: capacity,
-            message: message, preview: content?.preview, hasCopyableContent: content?.copyable == true,
+            message: message,
+            preview: needsCleanup ? "No active NFC message. Replacing the content will erase the remaining data in the message area." : content?.preview,
+            hasCopyableContent: content?.copyable == true,
             writeRestriction: writeRestriction,
-            ndefOffset: offset, leadingPageBytes: Data(area[(offset / 4 * 4)..<offset])
+            ndefOffset: offset, leadingPageBytes: Data(area[(offset / 4 * 4)..<offset]),
+            trailingDataEnd: trailingDataEnd,
+            emptyDataFingerprint: needsCleanup ? Data(SHA256.hash(data: Data(area))) : nil
         )
     }
 
@@ -83,7 +93,7 @@ public struct Type2Sticker: Equatable, Sendable {
 
     /// Preserve the lock-control TLV on factory-formatted 213 stickers.
     /// Other control TLVs can redirect logical data around reserved physical bytes.
-    private static func readTLV(_ area: [UInt8], hasFactoryLockTLV: Bool) throws -> (Data?, Int) {
+    private static func readTLV(_ area: [UInt8], hasFactoryLockTLV: Bool) throws -> (message: Data?, offset: Int, end: Int) {
         let factoryLock: [UInt8] = [0x01, 0x03, 0xA0, 0x0C, 0x34]
         var cursor = 0
         var prefixEnd = 0
@@ -94,7 +104,7 @@ public struct Type2Sticker: Equatable, Sendable {
             case 0x00:
                 cursor += 1
             case 0xFE:
-                return (message, ndefOffset ?? prefixEnd)
+                return (message, ndefOffset ?? prefixEnd, cursor + 1)
             case 0x01 where hasFactoryLockTLV && prefixEnd == 0 && ndefOffset == nil && area[cursor...].starts(with: factoryLock):
                 cursor += factoryLock.count
                 prefixEnd = cursor
@@ -117,27 +127,39 @@ public struct Type2Sticker: Equatable, Sendable {
                 throw StickerError.layout
             }
         }
-        return (message, ndefOffset ?? prefixEnd)
+        return (message, ndefOffset ?? prefixEnd, cursor)
     }
 
     public func canStore(_ message: Data) -> Bool {
         (try? pagesForWriting(message)) != nil
     }
 
+    public func verifiesWrite(of expectedMessage: Data, to destination: Type2Sticker) -> Bool {
+        uid == destination.uid && message == expectedMessage
+            && (destination.emptyDataFingerprint == nil || trailingDataEnd == nil)
+    }
+
     /// Page-aligned write data containing only the destination's own TLV prefix and the new NDEF message.
     public func pagesForWriting(_ message: Data) throws -> (startPage: UInt8, pages: Data) {
         if let writeRestriction { throw StickerError.restricted(writeRestriction) }
         let remaining = capacity - ndefOffset
-        let overhead = message.count < 0xFF ? 3 : 5 // TLV type, encoded length and terminator
-        guard message.count <= remaining - overhead else { throw StickerError.capacity }
+        let headerSize = message.count < 0xFF ? 2 : 4
+        guard message.count <= remaining - headerSize else { throw StickerError.capacity }
         _ = try NDEF.stickerContent(message)
-        var pages = leadingPageBytes + NDEF.tlv(message)
+        // Type 2 tags omit the terminator when the message fills the data area exactly.
+        var pages = leadingPageBytes + NDEF.tlv(message).prefix(remaining)
         // Clear the old record's tail so replacing a Wi-Fi record also removes its stored key.
+        let eraseThrough: Int
         if let previous = self.message {
             let previousHeader = previous.count < 0xFF ? 2 : 4
-            let oldRecordEnd = leadingPageBytes.count + previousHeader + previous.count
-            if pages.count < oldRecordEnd { pages.append(Data(count: oldRecordEnd - pages.count)) }
+            eraseThrough = ndefOffset + previousHeader + previous.count
+        } else {
+            // An interrupted write can leave the old body behind an empty header.
+            eraseThrough = trailingDataEnd ?? ndefOffset
         }
+        let pageStart = ndefOffset - leadingPageBytes.count
+        let bytesToClear = eraseThrough - (pageStart + pages.count)
+        if bytesToClear > 0 { pages.append(Data(count: bytesToClear)) }
         let padding = (4 - pages.count % 4) % 4
         pages.append(Data(count: padding))
         return (UInt8(4 + ndefOffset / 4), pages)

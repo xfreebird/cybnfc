@@ -34,7 +34,7 @@ extension AppModel {
         run("Read source sticker") {
             let sticker = try self.stickerReader.readType2Sticker()
             guard sticker.message != nil else {
-                throw StickerTransferError("This sticker is empty. Place a sticker containing text or a link on the reader.")
+                throw StickerTransferError("No NDEF message was found. Place a sticker containing text or a link on the reader.")
             }
             guard sticker.hasCopyableContent else {
                 throw StickerTransferError("This sticker contains network settings. Choose a source with text or a link.")
@@ -110,7 +110,7 @@ extension AppModel {
         } catch {
             throw StickerTransferError("The write was sent, but read-back failed. Keep the destination on the reader and check it again. \(Self.stickerErrorText(error))")
         }
-        guard readBack.uid == destination.uid, readBack.message == message else {
+        guard readBack.verifiesWrite(of: message, to: destination) else {
             throw StickerTransferError("Verification failed. Check the destination again before retrying.")
         }
         return readBack

@@ -2,17 +2,17 @@ import XCTest
 @testable import CybNFCKit
 
 final class DoorFobTests: XCTestCase {
-    // Final scan records captured live on an H00S02 (see README status).
-    private let detectedEM4100 = Data(bytesFromHex("000101000000000003000000C6D421E80000C84201000000"))
+    // H00S02 final scan fixtures. The detected fob uses synthetic identifier fields.
+    private let detectedEM4100 = Data(bytesFromHex("0001010000000000AB000000EFCDAB890000C84201000000"))
     private let absentMode0 = Data(bytesFromHex("000100000000000000000000000000000000C84201000000"))
     private let absentMode1 = Data(bytesFromHex("010100000000000000000000000000000000C84201000000"))
 
-    func testParsesLiveEM4100Record() throws {
+    func testParsesEM4100Record() throws {
         let fob = try XCTUnwrap(DoorFob.parse(finalRecord: detectedEM4100, mode: 0))
         XCTAssertEqual(fob.kind, .em4100)
-        XCTAssertEqual(fob.customer, 3)
-        XCTAssertEqual(fob.number, 0xE821D4C6)
-        XCTAssertEqual(fob.idHex, "03E821D4C6")
+        XCTAssertEqual(fob.customer, 0xAB)
+        XCTAssertEqual(fob.number, 0x89ABCDEF)
+        XCTAssertEqual(fob.idHex, "AB89ABCDEF")
         XCTAssertEqual(fob.record, detectedEM4100)
     }
 
@@ -26,8 +26,8 @@ final class DoorFobTests: XCTestCase {
         record[0] = 1
         let fob = try XCTUnwrap(DoorFob.parse(finalRecord: record, mode: 1))
         XCTAssertEqual(fob.kind, .hidProx)
-        XCTAssertEqual(fob.customer, 3)
-        XCTAssertEqual(fob.number, 0xE821D4C6)
+        XCTAssertEqual(fob.customer, 0xAB)
+        XCTAssertEqual(fob.number, 0x89ABCDEF)
     }
 
     func testIdentityIgnoresScanMetadata() throws {

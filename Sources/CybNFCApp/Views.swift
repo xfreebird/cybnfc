@@ -294,7 +294,7 @@ struct NtagView: View {
                     if let destination = session.destination, destination.canWrite, draftMessage != nil {
                         Text("Keep the sticker on the reader until the app confirms the content.")
                             .foregroundStyle(.secondary)
-                        Button(destination.message == nil ? "Write and verify" : "Replace content…", action: prepareWrite)
+                        Button(destination.requiresReplacement ? "Replace content…" : "Write and verify", action: prepareWrite)
                             .buttonStyle(.borderedProminent)
                             .tint(WorkspaceStyle.actionFill)
                             .controlSize(.large)
@@ -403,8 +403,8 @@ struct NtagView: View {
             let message = try session.draft.message()
             _ = try destination.pagesForWriting(message)
             let proposed = ProposedWrite(message: message, destination: destination)
-            if destination.message == nil { write(proposed) }
-            else { replacement = proposed }
+            if destination.requiresReplacement { replacement = proposed }
+            else { write(proposed) }
         } catch {
             session.phase = .writeError((error as? LocalizedError)?.errorDescription ?? String(describing: error))
         }

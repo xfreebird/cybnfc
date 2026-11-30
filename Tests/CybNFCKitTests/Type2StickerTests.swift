@@ -27,6 +27,7 @@ final class Type2StickerTests: XCTestCase {
         let destination = try Type2Sticker.parse(bytes)
         XCTAssertNil(destination.message)
         XCTAssertNil(destination.preview)
+        XCTAssertFalse(destination.requiresReplacement)
         XCTAssertFalse(destination.hasCopyableContent)
         XCTAssertTrue(destination.canWrite)
         XCTAssertEqual(destination.model, "NTAG213")
@@ -61,6 +62,58 @@ final class Type2StickerTests: XCTestCase {
         XCTAssertTrue(try Type2Sticker.parse(bytes).hasCopyableContent)
     }
 
+    func testRetryClearsDataHiddenByAnInterruptedWiFiReplacement() throws {
+        let password = "test-passphrase"
+        var image = sticker(message: NDEF.wifi(ssid: "Example", password: password))
+        let original = try Type2Sticker.parse(image)
+        let newMessage = NDEF.text("Lobby")
+        let planned = try original.pagesForWriting(newMessage)
+
+        // Stop after the reader's first write packet, while the previous body is still present.
+        var info = Data(count: 64)
+        info[4] = 2
+        info[42] = 4
+        let packets = try StickerReaderInfo(info).writePackets(
+            startPage: planned.startPage, pages: planned.pages, typeOffset: original.ndefTypeOffsetInFirstPage
+        )
+        let first = try XCTUnwrap(packets.first)
+        let offset = Int(planned.startPage) * 4
+        XCTAssertEqual(first.range.count, 1)
+        let headerOffset = 0x30 + offset
+        image.replaceSubrange(offset..<offset + 4, with: first.payload[headerOffset..<headerOffset + 4])
+        let interrupted = try Type2Sticker.parse(image)
+        XCTAssertNil(interrupted.message)
+        XCTAssertTrue(interrupted.requiresReplacement)
+        XCTAssertFalse(interrupted.preview?.contains(password) == true)
+        let keyRange = try XCTUnwrap(image.range(of: Data(password.utf8)))
+        var changed = image
+        changed[keyRange.lowerBound] ^= 1
+        XCTAssertNotEqual(interrupted, try Type2Sticker.parse(changed))
+
+        let retry = try interrupted.pagesForWriting(newMessage)
+        XCTAssertEqual(retry.startPage, planned.startPage)
+        let shortWrite = try Type2Sticker.parse(sticker()).pagesForWriting(newMessage)
+        var missedTail = image
+        missedTail.replaceSubrange(offset..<offset + shortWrite.pages.count, with: shortWrite.pages)
+        let partial = try Type2Sticker.parse(missedTail)
+        XCTAssertEqual(partial.message, newMessage)
+        XCTAssertFalse(partial.verifiesWrite(of: newMessage, to: interrupted))
+
+        XCTAssertLessThanOrEqual(offset + retry.pages.count, 16 + original.capacity)
+        image.replaceSubrange(offset..<offset + retry.pages.count, with: retry.pages)
+        XCTAssertNil(image.range(of: Data(password.utf8)))
+        XCTAssertTrue(try Type2Sticker.parse(image).verifiesWrite(of: newMessage, to: interrupted))
+    }
+
+    func testReplacingAnActiveRecordPreservesUnrelatedDataAfterIt() throws {
+        var image = sticker(message: NDEF.text("Original"))
+        let lastUserByte = 16 + 144 - 1
+        image[lastUserByte] = 0x45
+        let destination = try Type2Sticker.parse(image)
+        let write = try destination.pagesForWriting(NDEF.text("New"))
+        XCTAssertLessThanOrEqual(Int(write.startPage) * 4 + write.pages.count, lastUserByte)
+    }
+
     func testPhysicalBoundsAndExtendedLength() throws {
         let message = NDEF.text(String(repeating: "A", count: 300))
         let source = try Type2Sticker.parse(sticker(size: 0x6D, message: message))
@@ -73,6 +126,27 @@ final class Type2StickerTests: XCTestCase {
         XCTAssertFalse(small.canStore(message))
         XCTAssertThrowsError(try small.pagesForWriting(message))
         XCTAssertFalse(large.canStore(NDEF.wifi(ssid: "lab", password: "fixture")))
+    }
+
+    func testTerminatorIsOmittedOnlyWhenTheMessageFillsTheDataArea() throws {
+        // NTAG213 has a factory lock TLV and a short message length. NTAG215 uses an extended length.
+        let fixtures: [(size: UInt8, textLength: Int)] = [(0x12, 130), (0x3E, 482)]
+        for (size, textLength) in fixtures {
+            var image = sticker(size: size)
+            let destination = try Type2Sticker.parse(image)
+            let text = String(repeating: "A", count: textLength)
+            let message = NDEF.text(text)
+            let exact = try destination.pagesForWriting(message)
+            let start = Int(exact.startPage) * 4
+            XCTAssertEqual(start + exact.pages.count, 16 + destination.capacity)
+            XCTAssertEqual(exact.pages.last, 0x41)
+            image.replaceSubrange(start..<(start + exact.pages.count), with: exact.pages)
+            XCTAssertEqual(try Type2Sticker.parse(image).message, message)
+
+            let shorter = try destination.pagesForWriting(NDEF.text(String(text.dropLast())))
+            XCTAssertEqual(shorter.pages.last, 0xFE)
+            XCTAssertThrowsError(try destination.pagesForWriting(NDEF.text(text + "A")))
+        }
     }
 
     func testPartialIdentityAndUnknownLayoutsAreRejected() throws {
