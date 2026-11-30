@@ -1,5 +1,6 @@
 import SwiftUI
 import CybNFCKit
+import UniformTypeIdentifiers
 
 // MARK: shared
 
@@ -46,6 +47,11 @@ struct DeviceView: View {
                         LabeledContent("Model", value: v.model)
                         LabeledContent("Family", value: v.family)
                         LabeledContent("Raw version", value: hex(v.raw))
+                        LabeledContent("CPU-card / APDU (ISO 14443-4)", value: v.supportsCPUCard ? "supported" : "not on this hardware")
+                        if !v.supportsCPUCard {
+                            Text("This H00 reader cannot exchange smartcard APDUs (no contact/CPU-card path). Those tabs are disabled.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     HStack {
                         Button("Beep / find") { model.beep() }
@@ -63,14 +69,13 @@ struct LogView: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            Toggle("Trace wire frames (tx/rx)", isOn: $model.traceWire).font(.caption)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(model.log) { line in
                             Text(line.text).font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(line.kind == .error ? Color.red : Color.primary)
-                                .textSelection(.enabled)
-                                .id(line.id)
+                                .foregroundStyle(color(line.kind)).textSelection(.enabled).id(line.id)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -78,6 +83,64 @@ struct LogView: View {
                 .onChange(of: model.log.count) { if let l = model.log.last { proxy.scrollTo(l.id) } }
             }
         }
+    }
+    func color(_ k: LogLine.Kind) -> Color {
+        switch k { case .tx: return .blue; case .rx: return .green; case .error: return .red; case .info: return .primary }
+    }
+}
+
+// MARK: MIFARE
+
+struct MifareView: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        ConnectedGate {
+            VStack(alignment: .leading, spacing: 16) {
+                Card(title: "Card") {
+                    HStack {
+                        Button("Identify") { model.identify() }
+                        Button("Read full card") { model.readCard() }.disabled(model.cardInfo == nil)
+                        if model.progress > 0 && model.progress < 1 { ProgressView(value: model.progress).frame(width: 140) }
+                        Spacer()
+                        Button("Export .mfd") { export() }.disabled(model.dump.blocks.isEmpty)
+                    }.disabled(model.busy)
+                    if let c = model.cardInfo {
+                        LabeledContent("UID", value: hex(c.uid))
+                        LabeledContent("ATQA / SAK", value: String(format: "%04X / %02X", c.atqa, c.sak))
+                        LabeledContent("Type", value: c.kind)
+                    }
+                }
+                Card(title: "Blocks") {
+                    if model.dump.blocks.isEmpty { Text("Read a card to populate blocks.").foregroundStyle(.secondary) }
+                    else { DumpTable(dump: model.dump) }
+                }
+                Spacer()
+            }
+        }
+    }
+
+    func export() {
+        let p = NSSavePanel(); p.nameFieldStringValue = "dump.mfd"
+        if p.runModal() == .OK, let url = p.url { try? model.dump.binary().write(to: url) }
+    }
+}
+
+struct DumpTable: View {
+    let dump: MifareDump
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 1) {
+                ForEach(dump.blocks) { b in
+                    HStack(spacing: 10) {
+                        Text(String(format: "%3d", b.index)).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                        Text(b.data.isEmpty ? "—— unread ——" : hex(b.data))
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(b.isSectorTrailer ? .orange : .primary)
+                            .textSelection(.enabled)
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.frame(height: 320)
     }
 }
 
@@ -360,6 +423,118 @@ struct NtagView: View {
             session.phase = .verified
         } onFailure: { error in
             session.phase = .writeError((error as? LocalizedError)?.errorDescription ?? String(describing: error))
+        }
+    }
+}
+
+// MARK: LF
+
+struct LFView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var captured = Data()
+    @State private var info = ""
+    var body: some View {
+        ConnectedGate {
+            VStack(alignment: .leading, spacing: 16) {
+                Card(title: "125 kHz (EM4100 / HID Prox)") {
+                    HStack {
+                        Button("Read tag") { read() }
+                        Button("Clone to blank (T5577/EM4305)") { write() }.disabled(captured.isEmpty)
+                    }.disabled(model.busy)
+                    if !info.isEmpty { Text(info).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
+                }
+                Text("Place the source tag, Read, then swap to a writable tag and Clone. Only clone credentials you are authorised to copy.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+            }
+        }
+    }
+    func read() {
+        model.run("LF read") { try model.device.lfRead() } then: { c in captured = c.raw; info = "captured: \(c.idHex)" }
+    }
+    func write() {
+        model.run("LF clone") { try model.device.lfWrite(record: captured) } then: { r in info = "clone reply: \(hex(r))" }
+    }
+}
+
+// MARK: Attacks
+
+struct AttackView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var out = ""
+    var body: some View {
+        ConnectedGate {
+            VStack(alignment: .leading, spacing: 16) {
+                Card(title: "MIFARE Classic key recovery") {
+                    Text("Recovers sector keys you don't have. Use only on cards and systems you own or are explicitly authorised to test.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button("Dictionary / reader scan (0x62)") { run { try model.device.mifareReaderScan() } }
+                        Button("Darkside / MFOC (0x61)") { run { try model.device.mifareDarkside() } }
+                    }.disabled(model.busy)
+                    Text("These run on the reader and can take up to ~2 minutes.").font(.caption2).foregroundStyle(.secondary)
+                    if !out.isEmpty {
+                        ScrollView { Text(out).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }.frame(height: 200)
+                    }
+                }
+                Spacer()
+            }
+        }
+    }
+    func run(_ work: @escaping () throws -> CybDevice.Reply) {
+        model.run("Attack") { try work() } then: { r in
+            out = "status=\(r.status.map(String.init) ?? "?")\n" + monoHex(r.raw)
+        }
+    }
+}
+
+// MARK: Raw console
+
+struct RawConsoleView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var cmd = "54"
+    @State private var data = "00"
+    @State private var timeout = 5.0
+    @State private var result = ""
+    var body: some View {
+        ConnectedGate {
+            VStack(alignment: .leading, spacing: 16) {
+                Card(title: "Raw command") {
+                    Text("Send any firmware command frame and see the decoded reply. This is the ground truth: it uses the verified 55/cmd/len/data/checksum framing, so it reaches every device capability even where a typed helper's field layout is unconfirmed.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        TextField("cmd (hex)", text: $cmd).frame(width: 90)
+                        TextField("data (hex)", text: $data)
+                    }.textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
+                    HStack {
+                        Text("timeout \(Int(timeout))s"); Slider(value: $timeout, in: 1...125).frame(width: 180)
+                        Spacer()
+                        Button("Send") { send() }.disabled(model.busy).keyboardShortcut(.return)
+                    }
+                    if !result.isEmpty {
+                        ScrollView { Text(result).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }.frame(height: 220)
+                    }
+                }
+                Card(title: "Command reference") { CommandReference() }
+                Spacer()
+            }
+        }
+    }
+    func send() { model.sendRaw(cmdHex: cmd, dataHex: data, timeout: timeout) { result = $0 } }
+}
+
+struct CommandReference: View {
+    let rows: [(String, String)] = [
+        ("54", "Get version"), ("55", "Beep / LED"), ("52", "Find device"), ("AB", "Self-check"),
+        ("69", "MIFARE identify"), ("62", "MIFARE read/crack"), ("6C", "Read block"), ("6A", "Write block"),
+        ("68", "Check keys"), ("64", "Nested attack"), ("61", "MFOC/darkside"),
+        ("81", "NTAG read"), ("82", "NTAG write"), ("72", "LF read"), ("73", "LF write"),
+    ]
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 4) {
+            ForEach(rows, id: \.0) { r in
+                HStack { Text(r.0).font(.system(.caption, design: .monospaced)).foregroundStyle(.blue); Text(r.1).font(.caption) }
+            }
         }
     }
 }

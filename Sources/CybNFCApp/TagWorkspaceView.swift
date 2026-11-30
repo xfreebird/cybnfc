@@ -4,7 +4,6 @@ struct TagWorkspaceView: View {
     @EnvironmentObject private var model: AppModel
     let panel: Panel
     let detectionSession: TagDetectionSession
-    let doorSession: DoorAccessSession
     let editorSession: NtagEditorSession
     let openWorkspace: (Panel) -> Void
 
@@ -19,8 +18,8 @@ struct TagWorkspaceView: View {
                     if panel == .detection {
                         Text("Identify the frequencies your fob or sticker responds to.")
                             .foregroundStyle(.secondary)
-                    } else if panel == .door {
-                        Text("Check your fobs before enrolling a new one in the door system.")
+                    } else if panel == .fob {
+                        Text("Copy a 125 kHz EM4100 or HID Prox door fob onto a writable T5577 or EM4305 blank.")
                             .foregroundStyle(.secondary)
                     } else if panel == .ntag {
                         Text("Write a link, text, or Wi-Fi settings to an NTAG213, NTAG215, or NTAG216 sticker.")
@@ -34,7 +33,7 @@ struct TagWorkspaceView: View {
 
                 switch panel {
                 case .detection: TagDetectionView(session: detectionSession, openWorkspace: openWorkspace)
-                case .door: DoorAccessView(session: doorSession)
+                case .fob: FobCloneView()
                 case .sticker: StickerTransferView()
                 case .ntag:
                     NtagView(session: editorSession) { source in

@@ -17,17 +17,22 @@ struct CybNFCApp: App {
 }
 
 enum Panel: String, Identifiable {
-    case detection = "Tag detection", door = "Door access", sticker = "Clone NFC sticker"
+    case detection = "Tag detection", fob = "Clone door fob", sticker = "Clone NFC sticker"
     case device = "Device", ntag = "Write a sticker"
+    case mifare = "MIFARE Classic", lf = "125 kHz", attacks = "Key recovery", console = "Raw console"
 
     var id: Self { self }
     var icon: String {
         switch self {
         case .detection: "viewfinder"
-        case .door: "door.left.hand.closed"
+        case .fob: "key"
         case .sticker: "square.on.square"
         case .device: "externaldrive"
         case .ntag: "square.and.pencil"
+        case .mifare: "creditcard"
+        case .lf: "dot.radiowaves.left.and.right"
+        case .attacks: "key.horizontal"
+        case .console: "terminal"
         }
     }
 }
@@ -35,9 +40,9 @@ enum Panel: String, Identifiable {
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
     @StateObject private var detectionSession = TagDetectionSession()
-    @StateObject private var doorSession = DoorAccessSession()
     @StateObject private var editorSession = NtagEditorSession()
     @State private var panel: Panel = .detection
+    @State private var showAdvanced = false
 
     var body: some View {
         NavigationSplitView {
@@ -61,10 +66,13 @@ struct ContentView: View {
 
                 List(selection: $panel) {
                     Section("Tag workspace") {
-                        routes([.detection, .door, .sticker, .ntag])
+                        routes([.detection, .fob, .sticker, .ntag])
                     }
                     Section("Reader tools") {
                         routes([.device])
+                    }
+                    Section("Advanced tools", isExpanded: $showAdvanced) {
+                        routes([.mifare, .lf, .attacks, .console])
                     }
                 }
                 .listStyle(.sidebar)
@@ -73,16 +81,23 @@ struct ContentView: View {
             .navigationSplitViewColumnWidth(min: 185, ideal: 214, max: 270)
         } detail: {
             switch panel {
-            case .detection, .door, .sticker, .ntag:
-                TagWorkspaceView(panel: panel, detectionSession: detectionSession, doorSession: doorSession,
+            case .detection, .fob, .sticker, .ntag:
+                TagWorkspaceView(panel: panel, detectionSession: detectionSession,
                                  editorSession: editorSession, openWorkspace: { panel = $0 })
                     .id(panel)
-            case .device:
+            default:
                 VStack(alignment: .leading, spacing: 18) {
                     Text(panel.rawValue)
                         .font(.largeTitle.bold())
                         .accessibilityAddTraits(.isHeader)
-                    DeviceView()
+                    switch panel {
+                    case .device: DeviceView()
+                    case .mifare: MifareView()
+                    case .lf: LFView()
+                    case .attacks: AttackView()
+                    case .console: RawConsoleView()
+                    default: EmptyView()
+                    }
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -94,7 +109,6 @@ struct ContentView: View {
         .onChange(of: model.connected) { _, connected in
             if !connected {
                 detectionSession.reset()
-                doorSession.reset()
                 editorSession.clearInspection()
             }
         }

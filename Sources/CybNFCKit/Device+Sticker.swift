@@ -199,7 +199,7 @@ struct StickerPageResults {
         }
         // Never present missing pages as blank. Include optional lock/config settings only
         // when readable, and discard firmware storage beyond CFG1 (including authentication fields).
-        let end = states.prefix(info.lastConfigPage + 1).prefix(while: { $0 == 1 }).count
+        let end = (0...info.lastConfigPage).first(where: { states[$0] != 1 }) ?? (info.lastConfigPage + 1)
         guard end >= info.dataEndPage else { throw StickerTransportError.incompleteRead }
         return Data(pages.prefix(4 * end))
     }
@@ -216,25 +216,25 @@ struct StickerPageResults {
 
 extension CybDevice {
     private func selectedPublic215UID() throws -> Data {
-        try PublicNTAG215.selectedUID(request(.mifareInfo, timeout: 5))
+        try PublicNTAG215.selectedUID(request(Cmd.mifareInfo.rawValue, timeout: 5))
     }
 
     private func inspectSticker() throws -> (info: StickerReaderInfo, sticker: Type2Sticker, usedPublic215: Bool) {
-        let identification = try request(.ntagGetInfo, Data([0, 1]), timeout: 5)
+        let identification = try request(Cmd.ntagGetInfo.rawValue, Data([0, 1]), timeout: 5)
         if PublicNTAG215.needsIdentification(identification) {
             let uid = try selectedPublic215UID()
             let header = StickerReaderInfo.requestHeader(cardType: 5, length: 16)
-            let publicPages = try request(.ntagReadCard, header, timeout: 20)
+            let publicPages = try request(Cmd.ntagReadCard.rawValue, header, timeout: 20)
             let sticker = try PublicNTAG215.sticker(from: publicPages, selectedUID: uid)
             guard try selectedPublic215UID() == uid else { throw StickerTransportError.destinationChanged }
             // One factory entry, only for the already identified and fully unprotected sticker.
-            let confirmed = try request(.ntagGetInfo, Data([1, 1, 0xFF, 0xFF, 0xFF, 0xFF]), timeout: 5)
+            let confirmed = try request(Cmd.ntagGetInfo.rawValue, Data([1, 1, 0xFF, 0xFF, 0xFF, 0xFF]), timeout: 5)
             return (try PublicNTAG215.confirmedInfo(confirmed, for: uid), sticker, true)
         }
         let info = try StickerReaderInfo(identification)
         var results = StickerPageResults()
-        let reply = try request(.ntagReadCard, info.requestHeader(length: 16), timeout: 20,
-                                updateCommand: info.compact ? .ntagUpdateTable : nil) {
+        let reply = try request(Cmd.ntagReadCard.rawValue, info.requestHeader(length: 16), timeout: 20,
+                                updateCommand: info.compact ? Cmd.ntagUpdateTable.rawValue : nil) {
             try results.record($0, writing: false)
         }
         let sticker = try Type2Sticker.parse(results.image(from: reply, info: info))
@@ -257,15 +257,15 @@ extension CybDevice {
                 if usedPublic215 {
                     guard try selectedPublic215UID() == info.uid else { throw StickerTransportError.destinationChanged }
                 } else {
-                    let reply = try request(.ntagGetInfo, Data([0, 1]), timeout: 5)
+                    let reply = try request(Cmd.ntagGetInfo.rawValue, Data([0, 1]), timeout: 5)
                     let present = try StickerReaderInfo(reply)
                     guard present.uid == info.uid, present.cardType == info.cardType, present.compact == info.compact
                     else { throw StickerTransportError.destinationChanged }
                 }
             }
             var results = StickerPageResults()
-            let reply = try request(.ntagWriteCard, packet.payload, timeout: 20,
-                                    updateCommand: info.compact ? .ntagUpdateTable : nil) {
+            let reply = try request(Cmd.ntagWriteCard.rawValue, packet.payload, timeout: 20,
+                                    updateCommand: info.compact ? Cmd.ntagUpdateTable.rawValue : nil) {
                 try results.record($0, writing: true)
             }
             try results.confirmWrite(reply, compact: info.compact, range: packet.range)

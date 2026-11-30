@@ -28,7 +28,7 @@ final class CybNFCKitTests: XCTestCase {
     }
 
     func testParseResyncsPastJunk() {
-        let wire = Data([0xAA, 0xBB, 0x55, 0x00, 0x54, 0x00, 0x01, 0x00, 0xFF, 0x00])
+        let wire = Data([0xAA, 0xBB] + bytesFromHex("550054000100FF00"))
         XCTAssertEqual(CybFrame.parse(wire)?.frame.command, 0x0054)
     }
 

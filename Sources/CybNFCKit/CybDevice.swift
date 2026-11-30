@@ -9,6 +9,9 @@ public enum CybError: Error, CustomStringConvertible, Sendable {
     case writeFailed(IOReturn)
     case timeout(command: UInt16)
     case badChecksum(command: UInt16)
+    case shortResponse(command: UInt16, got: Int, want: Int)
+    case deviceError(command: UInt16, status: Int, data: Data)
+    case unsupportedOnHardware(String)
 
     public var description: String {
         switch self {
@@ -18,6 +21,9 @@ public enum CybError: Error, CustomStringConvertible, Sendable {
         case .writeFailed(let r): return String(format: "USB write failed (0x%08X)", UInt32(bitPattern: r))
         case .timeout(let c): return String(format: "no reply to command 0x%02X", c)
         case .badChecksum(let c): return String(format: "corrupt reply to command 0x%02X", c)
+        case .shortResponse(let c, let g, let w): return String(format: "reply to 0x%02X too short (%d/%d)", c, g, w)
+        case .deviceError(let c, let s, _): return String(format: "command 0x%02X failed (status %d)", c, s)
+        case .unsupportedOnHardware(let m): return "this reader (\(m)) does not support that operation"
         }
     }
 }
@@ -30,17 +36,20 @@ public final class CybDevice: @unchecked Sendable {
 
     private let cond = NSCondition()
     private var rxBuffer = Data()
+    private var traceIncoming = true  // Protected by cond.
     private var manager: IOHIDManager?
     private var device: IOHIDDevice?
     private var thread: Thread?
     private var sessionEnded: DispatchGroup?
-    private var isOpen = false
+    private(set) public var isOpen = false
+
+    public var onTrace: (@Sendable (_ outbound: Bool, _ bytes: Data) -> Void)?
 
     public init() {}
 
     // MARK: connect / disconnect
 
-    public func connect() throws {
+    public func connect(enableTakeover: Bool = true) throws {
         if isOpen { return }
         let ready = DispatchSemaphore(value: 0)
         let ended = DispatchGroup()
@@ -71,8 +80,10 @@ public final class CybDevice: @unchecked Sendable {
                 let me = Unmanaged<CybDevice>.fromOpaque(ctx!).takeUnretainedValue()
                 me.cond.lock()
                 me.rxBuffer.append(report, count: len)
+                let trace = me.traceIncoming ? me.onTrace : nil
                 me.cond.signal()
                 me.cond.unlock()
+                trace?(false, Data(bytes: report, count: len))
             }, ctx)
             defer { IOHIDDeviceRegisterInputReportCallback(dev, buffer, 64, nil, nil) }
             self.manager = mgr
@@ -89,12 +100,13 @@ public final class CybDevice: @unchecked Sendable {
         t.start()
         ready.wait()
         if let e = setupError { thread = nil; throw e }
-        // The reader needs host control for tag scanning and NDEF operations.
-        _ = try? request(.hostTakeoverEnable, Data([1]), timeout: 2)
+        // The vendor tool puts the reader under host control before card operations; do the same so
+        // MIFARE/NTAG/LF/self-check commands respond. (Version and beep work without it.)
+        if enableTakeover { _ = try? request(Cmd.hostTakeoverEnable.rawValue, Data([1]), timeout: 2) }
     }
 
     public func disconnect() {
-        if isOpen { _ = try? request(.hostTakeoverEnable, Data([0]), timeout: 1) }
+        if isOpen { _ = try? request(Cmd.hostTakeoverEnable.rawValue, Data([0]), timeout: 1) }
         thread?.cancel()
         if Thread.current !== thread { sessionEnded?.wait() }
         sessionEnded = nil
@@ -108,6 +120,7 @@ public final class CybDevice: @unchecked Sendable {
 
     private func writeReports(_ frame: Data) throws {
         guard let device else { throw CybError.notConnected }
+        onTrace?(true, frame)
         var offset = 0
         let bytes = [UInt8](frame)
         while offset < bytes.count {
@@ -119,21 +132,28 @@ public final class CybDevice: @unchecked Sendable {
         }
     }
 
+    /// Send `command` with `payload`, wait for the first reply frame carrying the same command code.
+    /// Returns that frame's data field. `expectedLength`, when given, is enforced.
     @discardableResult
-    func request(_ command: Cmd, _ payload: Data = Data(), timeout: TimeInterval = 5) throws -> Data {
-        try request(command, payload, timeout: timeout, updateCommand: nil, onUpdate: { _ in })
+    public func request(_ command: UInt16, _ payload: Data = Data(),
+                        timeout: TimeInterval = 5, expectedLength: Int? = nil) throws -> Data {
+        try request(command, payload, timeout: timeout, expectedLength: expectedLength,
+                    updateCommand: nil, onUpdate: { _ in })
     }
 
-    /// Some reads report progress under the selection command, while sticker I/O can stream pages.
-    func request(_ command: Cmd, _ payload: Data, timeout: TimeInterval, updateCommand: Cmd?,
+    /// Firmware can send page updates under another command or scan progress under the same one.
+    func request(_ command: UInt16, _ payload: Data, timeout: TimeInterval, expectedLength: Int? = nil,
+                 updateCommand: UInt16?, traceResponses: Bool = true,
                  acceptingReply: (Data) throws -> Bool = { _ in true },
                  onUpdate: (Data) throws -> Void) throws -> Data {
         guard isOpen else { throw CybError.notConnected }
         cond.lock()
+        // Keep late reports private until the next request starts.
+        traceIncoming = traceResponses
         rxBuffer.removeAll(keepingCapacity: true)
         cond.unlock()
 
-        try writeReports(CybFrame.encode(command: command.rawValue, data: payload))
+        try writeReports(CybFrame.encode(command: command, data: payload))
 
         let deadline = Date().addingTimeInterval(timeout)
         cond.lock()
@@ -141,24 +161,37 @@ public final class CybDevice: @unchecked Sendable {
         while true {
             while let (frame, consumed) = CybFrame.parse(rxBuffer) {
                 rxBuffer.removeFirst(consumed)
-                guard frame.command == command.rawValue || frame.command == updateCommand?.rawValue else { continue }
+                guard frame.command == command || frame.command == updateCommand else { continue }
                 guard frame.checksumOK else { throw CybError.badChecksum(command: frame.command) }
-                if frame.command != command.rawValue {
+                if frame.command != command {
                     try onUpdate(frame.data)
                     continue
+                }
+                if let want = expectedLength, frame.data.count < want {
+                    throw CybError.shortResponse(command: command, got: frame.data.count, want: want)
                 }
                 guard try acceptingReply(frame.data) else { continue }
                 return frame.data
             }
             let remaining = deadline.timeIntervalSinceNow
-            if remaining <= 0 { throw CybError.timeout(command: command.rawValue) }
+            if remaining <= 0 { throw CybError.timeout(command: command) }
             _ = cond.wait(until: Date().addingTimeInterval(min(remaining, 0.25)))
         }
     }
 
-    /// Send a frame without waiting for a reply for the reader buzzer.
-    func sendNoReply(_ command: Cmd, _ payload: Data = Data()) throws {
+    /// Send a frame without waiting for a reply (fire-and-forget commands like beep / find).
+    public func sendNoReply(_ command: UInt16, _ payload: Data = Data()) throws {
         guard isOpen else { throw CybError.notConnected }
-        try writeReports(CybFrame.encode(command: command.rawValue, data: payload))
+        try writeReports(CybFrame.encode(command: command, data: payload))
+    }
+
+    /// Enumerate attached readers without opening a session (for the connect screen).
+    public static func isPresent() -> Bool {
+        let mgr = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerSetDeviceMatching(mgr, [kIOHIDVendorIDKey: vendorID, kIOHIDProductIDKey: productID] as CFDictionary)
+        IOHIDManagerOpen(mgr, IOOptionBits(kIOHIDOptionsTypeNone))
+        defer { IOHIDManagerClose(mgr, IOOptionBits(kIOHIDOptionsTypeNone)) }
+        let set = IOHIDManagerCopyDevices(mgr) as? Set<IOHIDDevice>
+        return !(set?.isEmpty ?? true)
     }
 }

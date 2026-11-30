@@ -28,14 +28,15 @@ enum FobScanStatus: Equatable { case scanning, absent, detected }
 extension CybDevice {
     /// Read the public identifier returned during ISO 14443-A selection.
     public func readPublicTagID() throws -> Data {
-        let reply = try request(.mifareInfo, timeout: 5)
+        let reply = try request(Cmd.mifareInfo.rawValue, timeout: 5)
         return try Self.parsePublicTagID(reply)
     }
 
     /// Probe both bands in sequence. A successful scan on one band does not rule out the other.
     public func detectTagFrequencies() -> TagFrequencyReport {
         Self.scanFrequencies(read: { command, payload, timeout in
-            try self.request(command, payload, timeout: timeout)
+            try self.request(command.rawValue, payload, timeout: timeout, updateCommand: nil,
+                             traceResponses: false, onUpdate: { _ in })
         }, scanFob: scanFob)
     }
 
@@ -117,8 +118,8 @@ extension CybDevice {
 
     private func scanFob(_ mode: UInt8) throws -> Bool {
         var detected = false
-        _ = try request(.lfReadID, Data([mode, 1]), timeout: 5,
-                        updateCommand: nil, acceptingReply: { reply in
+        _ = try request(Cmd.lfReadID.rawValue, Data([mode, 1]), timeout: 5,
+                        updateCommand: nil, traceResponses: false, acceptingReply: { reply in
             let status = try Self.fobScanStatus(reply, mode: mode)
             detected = status == .detected
             return status != .scanning

@@ -10,17 +10,17 @@ import Foundation
 /// where `x` = XOR of the first `(len & 0xFF)` data bytes. The firmware deliberately checksums only
 /// the low byte of the length, so frames longer than 255 bytes cover just their first 48/… bytes —
 /// this quirk is reproduced on purpose so our frames match the device's.
-enum CybFrame {
-    static let start: UInt8 = 0x55
+public enum CybFrame {
+    public static let start: UInt8 = 0x55
 
-    static func checksumSpan(_ len: Int) -> Int { len & 0xFF }
+    public static func checksumSpan(_ len: Int) -> Int { len & 0xFF }
 
     static func xor(_ data: Data) -> UInt8 {
         data.prefix(checksumSpan(data.count)).reduce(UInt8(0), ^)
     }
 
     /// Encode a command + payload into one wire frame.
-    static func encode(command: UInt16, data: Data) -> Data {
+    public static func encode(command: UInt16, data: Data) -> Data {
         let n = data.count
         precondition(n <= 0xFFFF, "payload too large for a single frame")
         let x = xor(data)
@@ -31,15 +31,15 @@ enum CybFrame {
         return f
     }
 
-    struct Frame: Equatable, Sendable {
-        let command: UInt16
-        let data: Data
-        let checksumOK: Bool
+    public struct Frame: Equatable, Sendable {
+        public let command: UInt16
+        public let data: Data
+        public let checksumOK: Bool
     }
 
     /// Parse the first complete frame out of a rolling byte buffer.
     /// Returns the frame and the number of bytes consumed (0 = need more bytes, nil = resync past junk).
-    static func parse(_ buffer: Data) -> (frame: Frame, consumed: Int)? {
+    public static func parse(_ buffer: Data) -> (frame: Frame, consumed: Int)? {
         let b = [UInt8](buffer)
         guard let start = b.firstIndex(of: Self.start) else { return nil }
         let rest = Array(b[start...])

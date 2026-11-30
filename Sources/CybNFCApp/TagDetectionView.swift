@@ -210,7 +210,7 @@ struct TagDetectionView: View {
         if door || sticker {
             HStack(spacing: 16) {
                 if door {
-                    Button("Check a door fob") { openWorkspace(.door) }
+                    Button("Clone door fob") { openWorkspace(.fob) }
                 }
                 if sticker {
                     Button("Clone sticker content") { openWorkspace(.sticker) }
