@@ -17,7 +17,10 @@ bundle_id=io.github.xfreebird.cybnfc
     echo "Unexpected app bundle identifier." >&2
     exit 1
 }
-xcrun lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/CybNFC"
+architectures="$(xcrun lipo -archs "$app/Contents/MacOS/CybNFC")"
+for required in arm64 x86_64; do
+    [[ " $architectures " == *" $required "* ]] || { echo "Missing $required executable slice" >&2; exit 1; }
+done
 
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
 if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then version="${GITHUB_REF_NAME#v}"; fi
@@ -63,6 +66,7 @@ if [[ ! "$identity" =~ ^[[:xdigit:]]{40}$ ]]; then
     echo "Expected one valid Developer ID Application identity for the configured team." >&2
     exit 1
 fi
+umask 022
 codesign --force --keychain "$keychain" --sign "$identity" --options runtime --timestamp "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
