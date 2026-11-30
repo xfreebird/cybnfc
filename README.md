@@ -13,19 +13,20 @@ It requires macOS 14 or later.
 
 ## Screenshots
 
-The native macOS app is shown with simulated stickers. The detector identifies an NTAG215 on the 13.56 MHz band.
+These screenshots show the native macOS app with simulated reader responses and sample tag data.
 
-[![Tag detection showing an NTAG215 on 13.56 MHz and no response at 125 kHz](docs/screenshots/tag-detection.png)](docs/screenshots/tag-detection.png)
+<a href="docs/screenshots/tag-detection.png"><img src="docs/screenshots/tag-detection.png" width="960" alt="Tag detection showing an NTAG215 response at 13.56 MHz and no response at 125 kHz"></a>
 
-| Clone NFC sticker | Write a sticker |
-| --- | --- |
-| [![Verified copy of the text “Conference room” on a second sticker](docs/screenshots/clone-sticker.png)](docs/screenshots/clone-sticker.png) | [![Sticker editor showing the draft “Workshop schedule” and the destination’s current text](docs/screenshots/write-sticker.png)](docs/screenshots/write-sticker.png) |
-
-These native app views use simulated reader state and synthetic tag data.
-
-| Fob read-back matched the source ID | Sticker with residual data awaiting replacement approval |
-| --- | --- |
-| <a href="docs/reports/tag-workspace/fob-id-matched.png"><img src="docs/reports/tag-workspace/fob-id-matched.png" width="460" alt="Door fob view showing Fob ID matched"></a> | <a href="docs/reports/tag-workspace/sticker-replacement.png"><img src="docs/reports/tag-workspace/sticker-replacement.png" width="460" alt="Sticker clone view showing residual data on the destination"></a> |
+<table>
+  <tr>
+    <td><strong>Verified sticker copy</strong><br><a href="docs/screenshots/clone-sticker.png"><img src="docs/screenshots/clone-sticker.png" width="460" alt="The destination sticker's text matches the captured source text"></a></td>
+    <td><strong>Sticker editor</strong><br><a href="docs/screenshots/write-sticker.png"><img src="docs/screenshots/write-sticker.png" width="460" alt="A draft text record and the destination sticker's existing content"></a></td>
+  </tr>
+  <tr>
+    <td><strong>Fob ID matched</strong><br><a href="docs/screenshots/fob-id-matched.png"><img src="docs/screenshots/fob-id-matched.png" width="460" alt="Fob read-back showing that the ID matches the captured source"></a></td>
+    <td><strong>Sticker replacement review</strong><br><a href="docs/screenshots/sticker-replacement.png"><img src="docs/screenshots/sticker-replacement.png" width="460" alt="An empty NFC message with residual data and a button to review replacement"></a></td>
+  </tr>
+</table>
 
 ## What it does
 
