@@ -199,7 +199,7 @@ struct StickerPageResults {
         }
         // Never present missing pages as blank. Include optional lock/config settings only
         // when readable, and discard firmware storage beyond CFG1 (including authentication fields).
-        let end = (0...info.lastConfigPage).first(where: { states[$0] != 1 }) ?? (info.lastConfigPage + 1)
+        let end = states.prefix(info.lastConfigPage + 1).prefix(while: { $0 == 1 }).count
         guard end >= info.dataEndPage else { throw StickerTransportError.incompleteRead }
         return Data(pages.prefix(4 * end))
     }
