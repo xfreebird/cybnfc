@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Single-project MSIX manifest. It is used only when building with -p:WindowsPackageType=MSIX
+  (windows/scripts/package-msix.ps1); the default build is unpackaged and ignores this file.
+
+  The committed values below let a plain `dotnet build -p:WindowsPackageType=MSIX` or a Visual
+  Studio package build succeed. package-msix.ps1 overwrites these four at build time and restores
+  the file afterwards, so CI can stamp the version and the signing identity without a diff:
+    Identity/@Name                   CYBNFC_MSIX_IDENTITY
+    Identity/@Publisher              CYBNFC_MSIX_PUBLISHER  (must equal the signing certificate's Subject)
+    Identity/@Version                -Version, four parts, last part 0
+    Properties/PublisherDisplayName  CYBNFC_MSIX_PUBLISHER_DISPLAY_NAME
+  Never commit certificate material next to it.
+-->
+<Package
+    xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    IgnorableNamespaces="uap rescap">
+
+    <Identity
+        Name="NicolaeGhimbovschi.CybNFC"
+        Publisher="CN=eSemnBun"
+        Version="1.0.0.0" />
+
+    <Properties>
+        <DisplayName>CybNFC</DisplayName>
+        <PublisherDisplayName>Nicolae Ghimbovschi</PublisherDisplayName>
+        <Logo>Assets\StoreLogo.png</Logo>
+    </Properties>
+
+    <Dependencies>
+        <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+    </Dependencies>
+
+    <Resources>
+        <Resource Language="x-generate" />
+    </Resources>
+
+    <Applications>
+        <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="$targetentrypoint$">
+            <uap:VisualElements
+                DisplayName="CybNFC"
+                Description="Drive the NFC-X / CYB USB tag reader and copier"
+                BackgroundColor="transparent"
+                Square150x150Logo="Assets\Square150x150Logo.png"
+                Square44x44Logo="Assets\Square44x44Logo.png">
+                <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square71x71Logo="Assets\Square71x71Logo.png" Square310x310Logo="Assets\Square310x310Logo.png" />
+                <uap:SplashScreen Image="Assets\SplashScreen.png" />
+                <uap:LockScreen BadgeLogo="Assets\LockScreenLogo.png" Notification="badge" />
+            </uap:VisualElements>
+        </Application>
+    </Applications>
+
+    <Capabilities>
+        <!-- Full-trust Win32 desktop app: runs outside the app container so HidSharp can open the
+             reader's raw HID device (USB 0483:4343) directly, as the unpackaged build does. -->
+        <rescap:Capability Name="runFullTrust" />
+    </Capabilities>
+</Package>

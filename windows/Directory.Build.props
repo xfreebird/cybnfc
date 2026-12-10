@@ -1,0 +1,17 @@
+<Project>
+
+  <!-- Shared defaults for every CybNfc Windows project. Target framework is per-project
+       (the WinUI app needs a platform-versioned TFM) but the language settings live here.
+       The TFMs default to .NET 10 to match the Windows test VM's SDK; if you build with a
+       different SDK, retarget all three projects (and the WindowsAppSDK version) together. -->
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Product>CybNFC</Product>
+    <Authors>Nicolae Ghimbovschi</Authors>
+    <Version>1.0.0</Version>
+    <Company>CybNFC</Company>
+  </PropertyGroup>
+
+</Project>

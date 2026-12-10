@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Protocol core: framing, device operations, NDEF and NTAG21x layout. Platform-neutral on
+       purpose (HidSharp covers Windows, Linux and macOS), so the unit tests and the CLI also run
+       on the development machine and in CI, not only on Windows. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>CybNfc</RootNamespace>
+    <AssemblyName>CybNfc.Core</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- USB HID access. Its streams carry the report-ID byte first; HidTransport adds/strips it. -->
+    <PackageReference Include="HidSharp" Version="2.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="CybNfc.Tests" />
+  </ItemGroup>
+
+</Project>

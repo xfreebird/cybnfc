@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="src/CybNfc.Core/CybNfc.Core.csproj" />
+  <Project Path="src/CybNfc.Cli/CybNfc.Cli.csproj" />
+  <Project Path="src/CybNfc.App/CybNfc.App.csproj">
+    <Platform Solution="*|Any CPU" Project="x64" />
+  </Project>
+  <Project Path="tests/CybNfc.Tests/CybNfc.Tests.csproj" />
+</Solution>
