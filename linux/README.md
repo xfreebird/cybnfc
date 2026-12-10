@@ -45,20 +45,33 @@ PREFIX=/usr/local linux/packaging/install.sh
 
 Installs the binary, the `.desktop` entry, the AppStream metainfo, the hicolor icon and the udev rule.
 
-## Release tarball
+## Packages (.deb / .rpm) and tarball
 
-`linux/packaging/make-tarball.sh` builds a release binary with the Swift runtime linked statically
-(`--static-swift-stdlib`) and stages a portable tarball under `dist/`:
+Each release ships a `.deb` (Debian/Ubuntu), a `.rpm` (Fedora/RHEL) and a portable tarball. The
+binary links the Swift runtime statically (`--static-swift-stdlib`); only GTK 4, libadwaita 1.x and
+hidapi are needed at runtime, and the `.deb`/`.rpm` declare them so the package manager pulls them in.
 
 ```bash
+# .deb + .rpm (needs nfpm on PATH — https://nfpm.goreleaser.com)
+VERSION=1.0.0 linux/packaging/make-packages.sh
+# -> dist/cybnfc_<version>_<arch>.deb  and  dist/cybnfc-<version>-1.<arch>.rpm
+
+# Portable tarball (no nfpm; FHS tree + its own install.sh)
 VERSION=1.0.0 linux/packaging/make-tarball.sh
 # -> dist/cybnfc-gnome-<version>-linux-<arch>.tar.gz  (+ .sha256)
 ```
 
-The tarball holds an FHS tree plus its own `install.sh` (unpack, then `./install.sh [PREFIX]`). Only
-GTK 4, libadwaita 1.x and hidapi are needed at runtime — they are not bundled. The release workflow
-(`.github/workflows/release.yml`) builds it inside the `swift:6.4-noble` container (Ubuntu 24.04) and
-attaches it to the GitHub Release alongside the macOS DMG and the Windows MSIX.
+Install:
+
+```bash
+sudo apt install ./cybnfc_<version>_amd64.deb      # Debian/Ubuntu
+sudo dnf install ./cybnfc-<version>-1.x86_64.rpm   # Fedora/RHEL
+# or: tar xzf cybnfc-gnome-*.tar.gz && cd cybnfc-gnome-* && ./install.sh
+```
+
+The package config is `linux/packaging/nfpm.yaml`; `postinstall.sh` reloads the udev rule and refreshes
+the icon/desktop caches. `.github/workflows/release.yml` builds all of these in the `swift:6.4-noble`
+container (Ubuntu 24.04) and attaches them to the GitHub Release; `ci.yml` builds them on every PR.
 
 ## Notes
 
