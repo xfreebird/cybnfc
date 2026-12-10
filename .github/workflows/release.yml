@@ -94,8 +94,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      # Set these repo variables so the unsigned MSIX already carries the local signing identity;
-      # Publisher MUST equal the eSemnBun code-signing certificate's Subject, or install fails.
+      # Set these repo variables so the CI MSIX already carries the local signing identity;
+      # Publisher MUST equal the Certum code-signing certificate's Subject (see
+      # .agents/skills/cybnfc-certum-sign), or install of the signed package fails.
       CYBNFC_MSIX_IDENTITY: ${{ vars.CYBNFC_MSIX_IDENTITY }}
       CYBNFC_MSIX_PUBLISHER: ${{ vars.CYBNFC_MSIX_PUBLISHER }}
       CYBNFC_MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.CYBNFC_MSIX_PUBLISHER_DISPLAY_NAME }}

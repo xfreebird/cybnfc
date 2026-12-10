@@ -99,22 +99,28 @@ windows\scripts\package-msix.ps1 -Platforms x64           # or arm64, or both
 
 ### Signing
 
-CI builds the MSIX **unsigned** — an unsigned MSIX can be inspected but not installed. It is
-code-signed locally as **eSemnBun** and the signed package is uploaded to the same release:
+CI builds the MSIX **unsigned** — an unsigned MSIX can be inspected but not installed. It is then
+code-signed **on macOS** with the owner's **Certum** code-signing certificate (SimplySign + Jsign) and
+the signed package replaces the unsigned one on the release. The full, verified procedure is in
+[`.agents/skills/cybnfc-certum-sign`](../.agents/skills/cybnfc-certum-sign/SKILL.md); in short:
 
-```powershell
-# The Publisher baked into the package must equal the signing certificate's Subject.
-$cert = Get-Item Cert:\CurrentUser\My\<thumbprint>        # the eSemnBun code-signing cert
-$env:CYBNFC_MSIX_PUBLISHER = $cert.Subject
-windows\scripts\package-msix.ps1 -Platforms x64 -Sign -Thumbprint <thumbprint>
-gh release upload v<version> dist\windows\CybNFC-<version>-x64.msix --clobber
+```sh
+# Download the unsigned MSIX, confirm its Publisher equals the cert subject, then:
+java -jar jsign.jar --storetype PKCS11 --keystore pkcs11.cfg --storepass '' --alias <cert-serial> \
+  --replace --alg SHA256 --tsaurl http://time.certum.pl --tsmode RFC3161 --name CybNFC \
+  CybNFC-<version>-x64.msix
+osslsigncode verify -CAfile "$(brew --prefix)/etc/ca-certificates/cert.pem" -in CybNFC-<version>-x64.msix
+GH_HOST=github.com gh release upload v<version> CybNFC-<version>-x64.msix --clobber
 ```
 
-So that the CI-built package is already signable without a rebuild, set the repository variable
-`CYBNFC_MSIX_PUBLISHER` (Settings → Secrets and variables → Actions → Variables) to that same
-Subject; the workflow stamps it into the manifest before building. `CYBNFC_MSIX_IDENTITY` and
-`CYBNFC_MSIX_PUBLISHER_DISPLAY_NAME` are optional overrides. Certificate material never lives in the
-repo — the script reads only a thumbprint of a certificate already in the certificate store.
+A sideload MSIX only installs if `Identity/@Publisher` **equals the signing certificate's Subject**, so
+the CI build must bake the right publisher. Set the repository variable `CYBNFC_MSIX_PUBLISHER`
+(Settings → Secrets and variables → Actions → Variables) to the cert's `X509Certificate2.Subject`
+(use `S=` for stateOrProvince, not `ST=`); the workflow stamps it into the manifest before building.
+`CYBNFC_MSIX_IDENTITY` and `CYBNFC_MSIX_PUBLISHER_DISPLAY_NAME` are optional overrides.
+
+`package-msix.ps1 -Sign -Thumbprint <tp>` remains available for signing on Windows with `signtool`
+against a certificate in the local store. Certificate material never lives in the repo.
 
 The visual assets (`src/CybNfc.App/Assets/*.png`) are tiles derived from the macOS app icon;
 `Package.appxmanifest` carries the MSIX identity and declares `runFullTrust` (the app runs outside
