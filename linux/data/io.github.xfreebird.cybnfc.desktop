@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=CybNFC
+GenericName=NFC tag tool
+Comment=Drive the NFC-X / CYB USB tag reader and copier
+Exec=cybnfc-gnome
+Icon=io.github.xfreebird.cybnfc
+Terminal=false
+Type=Application
+Categories=Utility;GTK;Security;
+Keywords=NFC;RFID;MIFARE;NTAG;EM4100;clone;
+StartupNotify=true

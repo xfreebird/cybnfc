@@ -1,0 +1,5 @@
+# Camelote / CYB "NFC-X" USB reader (USB 0483:4343). Grant the logged-in desktop user access to the
+# hidraw node so CybNFC can open it without root. Install to /etc/udev/rules.d/ and reload:
+#   sudo cp 70-cybnfc.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="4343", TAG+="uaccess", MODE="0660", GROUP="plugdev"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="4343", TAG+="uaccess", MODE="0660", GROUP="plugdev"

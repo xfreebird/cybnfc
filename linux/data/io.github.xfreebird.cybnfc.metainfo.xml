@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.xfreebird.cybnfc</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>CybNFC</name>
+  <summary>Drive the NFC-X / CYB USB tag reader and copier</summary>
+  <description>
+    <p>
+      A native GTK front end for the cheap USB NFC copier that enumerates as USB 0483:4343
+      ("TCC-TSY-TBY", CYBDZKJ-BSJ firmware, CH58x MCU). It detects tag frequencies, reads and
+      clones MIFARE Classic cards, writes and clones NTAG213/215/216 stickers, clones 125 kHz
+      EM4100 / HID Prox door fobs onto T5577/EM4305 blanks, recovers MIFARE keys, and exposes a raw
+      command console. Use only on tags and systems you own or are authorised to test.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.xfreebird.cybnfc.desktop</launchable>
+  <url type="homepage">https://github.com/xfreebird/cybnfc</url>
+  <provides>
+    <binary>cybnfc-gnome</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>
