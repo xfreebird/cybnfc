@@ -5,7 +5,8 @@ A native app (and matching CLI) for the cheap USB NFC copier that enumerates as
 The vendor only ships a Windows tool and an Android app; this is a from-scratch replacement for
 **macOS, Windows and Linux**, with the full feature set — including every cloning workflow — on all three.
 
-[Download the latest notarized macOS DMG from GitHub Releases](https://github.com/xfreebird/cybnfc/releases/latest)
+**[Download for macOS, Windows and Linux at xfreebird.github.io/cybnfc](https://xfreebird.github.io/cybnfc/)**,
+or pick a build from [GitHub Releases](https://github.com/xfreebird/cybnfc/releases/latest).
 
 ## Platforms
 

@@ -42,6 +42,20 @@ ARM64 under QEMU on the MacBook Air). Never `pkill -f` a VM (use `pkill -x` / ta
   The manifest `Publisher` must equal the cert subject; CI stamps it from the repo variable
   `CYBNFC_MSIX_PUBLISHER`.
 
+## Website
+
+The landing page at <https://xfreebird.github.io/cybnfc/> is the single static file `site/index.html`
+(no build step, no external assets). `.github/workflows/pages.yml` deploys `site/` to GitHub Pages on
+pushes to `main` that touch it. `site/screenshots` is a symlink to `docs/screenshots`, shared with the
+README. Only `site/` is published — `docs/` also holds report images, so never point Pages at it.
+
+- **Download links are resolved in the browser from the latest GitHub release by asset-name pattern**
+  (`*.dmg`, `*-x64.msix`, `*_amd64.deb`, `*.x86_64.rpm`, `*linux-x86_64.tar.gz`), so a release needs no
+  site change. Renaming a release asset means updating `PATTERNS` in `site/index.html`; until then that
+  button falls back to the release page. The `-x64-unsigned.msix` CI build is deliberately not matched.
+- Keep the page's claims in step with the README's Status section (what is verified on hardware).
+- Preview: `cd site && python3 -m http.server`.
+
 ## Conventions
 
 - **Commit messages / PRs: no AI identity or attribution** (no `Co-Authored-By: Claude`, no "Generated
