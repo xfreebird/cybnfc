@@ -1,0 +1,92 @@
+name: CI
+
+# Validates every pull request (and main) on all three platforms: unit tests plus a full packaging
+# dry run (macOS app bundle, Linux tarball/.deb/.rpm, Windows MSIX). Nothing is signed, notarized or
+# released — that is release.yml's job, on a v* tag.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS (test + app bundle)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Unit tests
+        run: swift test
+      - name: Build the app bundle (ad-hoc signed)
+        run: ./make-app.sh
+
+  linux:
+    name: Linux (build + packages)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container: swift:6.4-noble
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install GTK, libadwaita, hidapi and nfpm
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libgtk-4-dev libadwaita-1-dev libhidapi-dev pkg-config curl ca-certificates
+          curl -sSLf -o /tmp/nfpm.deb "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VERSION}/nfpm_${NFPM_VERSION#v}_amd64.deb"
+          dpkg -i /tmp/nfpm.deb
+        env:
+          NFPM_VERSION: v2.49.1
+      - name: Build the tarball, .deb and .rpm
+        run: |
+          linux/packaging/make-tarball.sh
+          linux/packaging/make-packages.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-linux
+          path: |
+            dist/cybnfc-gnome-*-linux-*.tar.gz
+            dist/cybnfc_*.deb
+            dist/cybnfc-*.rpm
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Windows (test + MSIX)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: windows/global.json
+          cache: true
+          cache-dependency-path: |
+            windows/**/*.csproj
+            windows/Directory.Build.props
+            windows/global.json
+      - name: Unit tests
+        run: dotnet test windows/tests/CybNfc.Tests/CybNfc.Tests.csproj -c Release --nologo
+      - name: Build the MSIX (x64, unsigned)
+        shell: pwsh
+        run: windows/scripts/package-msix.ps1 -Platforms x64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-windows
+          path: dist/windows/*.msix
+          if-no-files-found: error
+          retention-days: 7
