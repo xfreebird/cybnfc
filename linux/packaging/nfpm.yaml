@@ -1,0 +1,53 @@
+# nfpm config for the .deb and .rpm packages (https://nfpm.goreleaser.com).
+# Run from the linux/ directory; VERSION and NFPM_ARCH come from the environment
+# (packaging/make-packages.sh sets them). Build the binary first:
+#   swift build -c release --static-swift-stdlib
+name: cybnfc
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: none
+section: utils
+priority: optional
+maintainer: "Nicolae Ghimbovschi <xfreebird@users.noreply.github.com>"
+vendor: "Nicolae Ghimbovschi"
+homepage: "https://github.com/xfreebird/cybnfc"
+license: "MIT"
+description: |
+  Drive the NFC-X / CYB USB tag reader and copier.
+  Native GTK4 / libadwaita app for the cheap USB NFC copier (USB 0483:4343): tag
+  detection, MIFARE Classic tools, NTAG sticker clone/write, 125 kHz EM4100 door-fob
+  cloning, key recovery and a raw command console. Authorised use only.
+
+contents:
+  - src: .build/release/cybnfc-gnome
+    dst: /usr/bin/cybnfc-gnome
+    file_info: { mode: 0755 }
+  - src: data/io.github.xfreebird.cybnfc.desktop
+    dst: /usr/share/applications/io.github.xfreebird.cybnfc.desktop
+  - src: data/io.github.xfreebird.cybnfc.metainfo.xml
+    dst: /usr/share/metainfo/io.github.xfreebird.cybnfc.metainfo.xml
+  - src: data/io.github.xfreebird.cybnfc.png
+    dst: /usr/share/icons/hicolor/256x256/apps/io.github.xfreebird.cybnfc.png
+  - src: data/io.github.xfreebird.cybnfc-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/io.github.xfreebird.cybnfc.png
+  - src: packaging/70-cybnfc.rules
+    dst: /usr/lib/udev/rules.d/70-cybnfc.rules
+
+# The Swift runtime is linked statically; only the GTK stack and hidapi are shared,
+# under different package names per distribution.
+overrides:
+  deb:
+    depends:
+      - libgtk-4-1
+      - libadwaita-1-0
+      - libhidapi-hidraw0
+  rpm:
+    depends:
+      - gtk4
+      - libadwaita
+      - hidapi
+
+scripts:
+  postinstall: packaging/postinstall.sh
+  postremove: packaging/postinstall.sh
