@@ -1,11 +1,26 @@
-# CybNFC — macOS client for the Camelote / CYB "NFC-X / NFC ultra" reader
+# CybNFC — cross-platform client for the Camelote / CYB "NFC-X / NFC ultra" reader
 
-A native SwiftUI app (and matching CLI) for the cheap USB NFC copier that enumerates as
+A native app (and matching CLI) for the cheap USB NFC copier that enumerates as
 **USB `0483:4343` "TCC-TSY-TBY"** (manufacturer `CYBDZKJ-BSJ`, Chinese "NFC tools" firmware, CH58x MCU).
-The vendor only ships a Windows tool and an Android app; this is a from-scratch macOS replacement.
-It requires macOS 14 or later.
+The vendor only ships a Windows tool and an Android app; this is a from-scratch replacement for
+**macOS, Windows and Linux**, with the full feature set — including every cloning workflow — on all three.
 
-[Download the latest notarized DMG from GitHub Releases](https://github.com/xfreebird/cybnfc/releases/latest)
+[Download the latest notarized macOS DMG from GitHub Releases](https://github.com/xfreebird/cybnfc/releases/latest)
+
+## Platforms
+
+| Platform | GUI | Shared code | Where it lives |
+|----------|-----|-------------|----------------|
+| **macOS 14+** | SwiftUI | `CybNFCKit` (Swift) | `Sources/`, root `Package.swift` |
+| **Linux** | GTK4 / libadwaita (Swift) | `CybNFCKit` (Swift, hidapi backend) | [`linux/`](linux/) |
+| **Windows 10/11** | WinUI 3 (C#) | `CybNfc.Core` (C#, HidSharp) | [`windows/`](windows/) |
+
+The macOS and Linux apps share the Swift `CybNFCKit` core (the HID transport is abstracted behind a
+backend: IOKit on macOS, hidapi on Linux). Windows is a standalone C# reimplementation of the same
+protocol — no Swift runtime — so the wire framing, device operations, NDEF handling and the NTAG /
+door-fob transports are ported file-for-file into `CybNfc.Core`, exercised by a headless CLI and a
+WinUI 3 app that mirrors the macOS/Linux panels. See [`windows/README.md`](windows/README.md) and
+[`linux/README.md`](linux/README.md) for building each.
 
 > **Authorised use only.** This drives an RFID card copier, including MIFARE Classic key-recovery
 > attacks and 125 kHz badge cloning. Use it only on cards and access-control systems you own or are

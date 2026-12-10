@@ -1,12 +1,10 @@
 import Foundation
-import IOKit
-import IOKit.hid
 
 public enum CybError: Error, CustomStringConvertible, Sendable {
     case notConnected
     case deviceNotFound
-    case openFailed(IOReturn)
-    case writeFailed(IOReturn)
+    case openFailed(Int32)
+    case writeFailed(Int32)
     case timeout(command: UInt16)
     case badChecksum(command: UInt16)
     case shortResponse(command: UInt16, got: Int, want: Int)
@@ -28,8 +26,21 @@ public enum CybError: Error, CustomStringConvertible, Sendable {
     }
 }
 
-/// Live connection to the reader. HID runs on a private thread/run-loop; `request` is a blocking
-/// request/response that can be called from any background thread (never the main actor).
+/// A platform's raw 64-byte HID report channel. A session delivers inbound reports through
+/// `onReport`; `write` sends one already-padded 64-byte output report. The request/response
+/// framing above this layer is platform-independent (`CybDevice`).
+protocol HIDBackend: AnyObject {
+    var onReport: ((Data) -> Void)? { get set }
+    /// Open the first matching reader and start delivering inbound reports. Throws on failure.
+    func open(vendorID: Int, productID: Int) throws
+    /// Close the reader and stop the inbound stream. Safe to call when already closed.
+    func close()
+    /// Send one output report (exactly 64 payload bytes for this device).
+    func write(_ report: [UInt8]) throws
+}
+
+/// Live connection to the reader. The raw USB I/O runs on a private backend thread; `request` is a
+/// blocking request/response callable from any background thread (never the main actor).
 public final class CybDevice: @unchecked Sendable {
     public static let vendorID = 0x0483
     public static let productID = 0x4343
@@ -37,69 +48,32 @@ public final class CybDevice: @unchecked Sendable {
     private let cond = NSCondition()
     private var rxBuffer = Data()
     private var traceIncoming = true  // Protected by cond.
-    private var manager: IOHIDManager?
-    private var device: IOHIDDevice?
-    private var thread: Thread?
-    private var sessionEnded: DispatchGroup?
+    private let backend: HIDBackend
     private(set) public var isOpen = false
 
     public var onTrace: (@Sendable (_ outbound: Bool, _ bytes: Data) -> Void)?
 
-    public init() {}
+    public init() {
+        backend = makeHIDBackend()
+    }
+
+    /// The inbound-report sink the backend calls on its own thread.
+    private func receive(_ bytes: Data) {
+        cond.lock()
+        rxBuffer.append(bytes)
+        let trace = traceIncoming ? onTrace : nil
+        cond.signal()
+        cond.unlock()
+        trace?(false, bytes)
+    }
 
     // MARK: connect / disconnect
 
     public func connect(enableTakeover: Bool = true) throws {
         if isOpen { return }
-        let ready = DispatchSemaphore(value: 0)
-        let ended = DispatchGroup()
-        ended.enter()
-        var setupError: CybError?
-        let t = Thread { [weak self] in
-            defer { ended.leave() }
-            guard let self else { return }
-            let mgr = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-            let match: [String: Any] = [
-                kIOHIDVendorIDKey: Self.vendorID,
-                kIOHIDProductIDKey: Self.productID,
-                kIOHIDPrimaryUsagePageKey: 0x00FF,
-            ]
-            IOHIDManagerSetDeviceMatching(mgr, match as CFDictionary)
-            IOHIDManagerScheduleWithRunLoop(mgr, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
-            let r = IOHIDManagerOpen(mgr, IOOptionBits(kIOHIDOptionsTypeNone))
-            guard r == kIOReturnSuccess else { setupError = .openFailed(r); ready.signal(); return }
-            defer { IOHIDManagerClose(mgr, IOOptionBits(kIOHIDOptionsTypeNone)) }
-            guard let set = IOHIDManagerCopyDevices(mgr) as? Set<IOHIDDevice>, let dev = set.first else {
-                setupError = .deviceNotFound; ready.signal(); return
-            }
-            let ctx = Unmanaged.passUnretained(self).toOpaque()
-            // IOKit retains this pointer for the entire callback registration.
-            let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
-            defer { buffer.deallocate() }
-            IOHIDDeviceRegisterInputReportCallback(dev, buffer, 64, { ctx, _, _, _, _, report, len in
-                let me = Unmanaged<CybDevice>.fromOpaque(ctx!).takeUnretainedValue()
-                me.cond.lock()
-                me.rxBuffer.append(report, count: len)
-                let trace = me.traceIncoming ? me.onTrace : nil
-                me.cond.signal()
-                me.cond.unlock()
-                trace?(false, Data(bytes: report, count: len))
-            }, ctx)
-            defer { IOHIDDeviceRegisterInputReportCallback(dev, buffer, 64, nil, nil) }
-            self.manager = mgr
-            self.device = dev
-            self.isOpen = true
-            ready.signal()
-            while !Thread.current.isCancelled {
-                CFRunLoopRunInMode(CFRunLoopMode.defaultMode, 0.25, true)
-            }
-        }
-        t.name = "cybnfc.hid"
-        thread = t
-        sessionEnded = ended
-        t.start()
-        ready.wait()
-        if let e = setupError { thread = nil; throw e }
+        backend.onReport = { [weak self] in self?.receive($0) }
+        try backend.open(vendorID: Self.vendorID, productID: Self.productID)
+        isOpen = true
         // The vendor tool puts the reader under host control before card operations; do the same so
         // MIFARE/NTAG/LF/self-check commands respond. (Version and beep work without it.)
         if enableTakeover { _ = try? request(Cmd.hostTakeoverEnable.rawValue, Data([1]), timeout: 2) }
@@ -107,19 +81,17 @@ public final class CybDevice: @unchecked Sendable {
 
     public func disconnect() {
         if isOpen { _ = try? request(Cmd.hostTakeoverEnable.rawValue, Data([0]), timeout: 1) }
-        thread?.cancel()
-        if Thread.current !== thread { sessionEnded?.wait() }
-        sessionEnded = nil
-        thread = nil
-        device = nil
-        manager = nil
+        backend.close()
+        cond.lock()
+        rxBuffer.removeAll(keepingCapacity: true)
+        cond.unlock()
         isOpen = false
     }
 
     // MARK: request / response
 
     private func writeReports(_ frame: Data) throws {
-        guard let device else { throw CybError.notConnected }
+        guard isOpen else { throw CybError.notConnected }
         onTrace?(true, frame)
         var offset = 0
         let bytes = [UInt8](frame)
@@ -127,8 +99,7 @@ public final class CybDevice: @unchecked Sendable {
             var chunk = Array(bytes[offset ..< min(offset + 64, bytes.count)])
             offset += chunk.count
             if chunk.count < 64 { chunk.append(contentsOf: repeatElement(0, count: 64 - chunk.count)) }
-            let r = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0, chunk, 64)
-            guard r == kIOReturnSuccess else { throw CybError.writeFailed(r) }
+            try backend.write(chunk)
         }
     }
 
@@ -187,11 +158,6 @@ public final class CybDevice: @unchecked Sendable {
 
     /// Enumerate attached readers without opening a session (for the connect screen).
     public static func isPresent() -> Bool {
-        let mgr = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
-        IOHIDManagerSetDeviceMatching(mgr, [kIOHIDVendorIDKey: vendorID, kIOHIDProductIDKey: productID] as CFDictionary)
-        IOHIDManagerOpen(mgr, IOOptionBits(kIOHIDOptionsTypeNone))
-        defer { IOHIDManagerClose(mgr, IOOptionBits(kIOHIDOptionsTypeNone)) }
-        let set = IOHIDManagerCopyDevices(mgr) as? Set<IOHIDDevice>
-        return !(set?.isEmpty ?? true)
+        hidBackendIsPresent(vendorID: vendorID, productID: productID)
     }
 }
